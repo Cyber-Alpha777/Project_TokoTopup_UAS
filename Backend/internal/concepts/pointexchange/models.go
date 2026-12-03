@@ -17,10 +17,13 @@ type Exchange struct {
 }
 
 type Offer struct {
-	ID     int64  `json:"id"`
-	Label  string `json:"label"`
-	Value  int64  `json:"value"`
-	Cost   int32  `json:"cost"`
-	Stock  int32  `json:"stock"`
-	Active bool   `json:"active"`
+	ID          int64  `json:"id"`
+	Label       string `json:"label"`
+	Value       int64  `json:"value"`
+	Cost        int32  `json:"cost"`
+	Stock       int32  `json:"stock"`
+	Active      bool   `json:"active"`
+	Percent     int32  `json:"percent"`
+	MaxDiscount int64  `json:"max_discount"`
+	MinAmount   int64  `json:"min_amount"`
 }

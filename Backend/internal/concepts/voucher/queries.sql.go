@@ -45,22 +45,28 @@ func (q *Queries) CreateRedemption(ctx context.Context, arg CreateRedemptionPara
 }
 
 const createVoucher = `-- name: CreateVoucher :one
-INSERT INTO vouchers (code, discount, quota, expires_at, owner_id)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, code, discount, quota, expires_at, owner_id, active
+INSERT INTO vouchers (code, discount, percent, max_discount, min_amount, quota, expires_at, owner_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, code, discount, quota, expires_at, owner_id, active, percent, max_discount, min_amount
 `
 
 type CreateVoucherParams struct {
-	Code      string             `json:"code"`
-	Discount  int64              `json:"discount"`
-	Quota     int32              `json:"quota"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
-	OwnerID   pgtype.Int8        `json:"owner_id"`
+	Code        string             `json:"code"`
+	Discount    int64              `json:"discount"`
+	Percent     int32              `json:"percent"`
+	MaxDiscount int64              `json:"max_discount"`
+	MinAmount   int64              `json:"min_amount"`
+	Quota       int32              `json:"quota"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	OwnerID     pgtype.Int8        `json:"owner_id"`
 }
 
 func (q *Queries) CreateVoucher(ctx context.Context, arg CreateVoucherParams) (Voucher, error) {
 	row := q.db.QueryRow(ctx, createVoucher,
 		arg.Code,
 		arg.Discount,
+		arg.Percent,
+		arg.MaxDiscount,
+		arg.MinAmount,
 		arg.Quota,
 		arg.ExpiresAt,
 		arg.OwnerID,
@@ -74,12 +80,15 @@ func (q *Queries) CreateVoucher(ctx context.Context, arg CreateVoucherParams) (V
 		&i.ExpiresAt,
 		&i.OwnerID,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
 
 const decrementQuota = `-- name: DecrementQuota :one
-UPDATE vouchers SET quota = quota - 1 WHERE id = $1 AND quota > 0 RETURNING id, code, discount, quota, expires_at, owner_id, active
+UPDATE vouchers SET quota = quota - 1 WHERE id = $1 AND quota > 0 RETURNING id, code, discount, quota, expires_at, owner_id, active, percent, max_discount, min_amount
 `
 
 func (q *Queries) DecrementQuota(ctx context.Context, id int64) (Voucher, error) {
@@ -93,6 +102,9 @@ func (q *Queries) DecrementQuota(ctx context.Context, id int64) (Voucher, error)
 		&i.ExpiresAt,
 		&i.OwnerID,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
@@ -127,7 +139,7 @@ func (q *Queries) DeleteRedemptionsByOrder(ctx context.Context, orderID int64) (
 }
 
 const getVoucherByCode = `-- name: GetVoucherByCode :one
-SELECT id, code, discount, quota, expires_at, owner_id, active FROM vouchers WHERE code = $1
+SELECT id, code, discount, quota, expires_at, owner_id, active, percent, max_discount, min_amount FROM vouchers WHERE code = $1
 `
 
 func (q *Queries) GetVoucherByCode(ctx context.Context, code string) (Voucher, error) {
@@ -141,6 +153,9 @@ func (q *Queries) GetVoucherByCode(ctx context.Context, code string) (Voucher, e
 		&i.ExpiresAt,
 		&i.OwnerID,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
@@ -175,7 +190,7 @@ func (q *Queries) ListRedemptionsByOrder(ctx context.Context, orderID int64) ([]
 }
 
 const listUsableVouchersByOwner = `-- name: ListUsableVouchersByOwner :many
-SELECT id, code, discount, quota, expires_at, owner_id, active FROM vouchers v
+SELECT id, code, discount, quota, expires_at, owner_id, active, percent, max_discount, min_amount FROM vouchers v
 WHERE v.owner_id = $1::bigint
   AND v.active = TRUE AND v.quota > 0 AND v.expires_at > $2::timestamptz
   AND NOT EXISTS (SELECT 1 FROM redemptions r WHERE r.voucher_id = v.id AND r.user_id = $1::bigint)
@@ -204,6 +219,9 @@ func (q *Queries) ListUsableVouchersByOwner(ctx context.Context, arg ListUsableV
 			&i.ExpiresAt,
 			&i.OwnerID,
 			&i.Active,
+			&i.Percent,
+			&i.MaxDiscount,
+			&i.MinAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -216,7 +234,7 @@ func (q *Queries) ListUsableVouchersByOwner(ctx context.Context, arg ListUsableV
 }
 
 const listVouchers = `-- name: ListVouchers :many
-SELECT id, code, discount, quota, expires_at, owner_id, active FROM vouchers ORDER BY id DESC
+SELECT id, code, discount, quota, expires_at, owner_id, active, percent, max_discount, min_amount FROM vouchers ORDER BY id DESC
 LIMIT $2::int OFFSET $1::int
 `
 
@@ -242,6 +260,9 @@ func (q *Queries) ListVouchers(ctx context.Context, arg ListVouchersParams) ([]V
 			&i.ExpiresAt,
 			&i.OwnerID,
 			&i.Active,
+			&i.Percent,
+			&i.MaxDiscount,
+			&i.MinAmount,
 		); err != nil {
 			return nil, err
 		}

@@ -17,13 +17,14 @@ const exchangedVoucherLifetime = 30 * 24 * time.Hour
 /* ---------------- voucher pada order ---------------- */
 
 // sync ApplyVoucherDiscount
-// when Voucher.redeem (code, user, order): (discount); then Order.applyDiscount (order, discount)
+// when Voucher.redeem (code, user, order, amount): (discount); then Order.applyDiscount (order, discount)
 func applyVoucherDiscount(ctx context.Context, d deps, orderID, discount int64) (order.Order, error) {
 	return d.orders.ApplyDiscount(ctx, orderID, discount)
 }
 
 // Voucher.redeem + sync ApplyVoucherDiscount, atomik: jika diskon tidak bisa
 // dipasang ke order, pemakaian voucher (kuota dan redemption) ikut di-rollback.
+// Nilai pembelian (amount) yang diberikan ke Voucher adalah harga order saat ini.
 func (s *Service) RedeemVoucher(ctx context.Context, buyerID, orderID int64, code string) (order.Order, error) {
 	var updated order.Order
 	err := s.tx(ctx, func(d deps) error {
@@ -49,7 +50,7 @@ func (s *Service) RedeemVoucher(ctx context.Context, buyerID, orderID int64, cod
 		} else if len(waiting) > 0 {
 			return ErrPaymentInProgress
 		}
-		discount, err := d.vouchers.Redeem(ctx, code, buyerID, orderID)
+		discount, err := d.vouchers.Redeem(ctx, code, buyerID, orderID, o.Price)
 		if err != nil {
 			return err
 		}
@@ -119,7 +120,7 @@ func exchangeSpendsPoints(ctx context.Context, d deps, ex pointexchange.Exchange
 }
 
 // sync ExchangeIssuesVoucher
-// when PointExchange.exchange; then Voucher.create (discount = offer.value, kuota 1, owner = user)
+// when PointExchange.exchange; then Voucher.create (aturan potongan dari offer, kuota 1, owner = user)
 func exchangeIssuesVoucher(ctx context.Context, d deps, now time.Time, ex pointexchange.Exchange) (voucher.Voucher, error) {
 	offer, err := d.exchanges.GetOffer(ctx, ex.OfferID)
 	if err != nil {
@@ -130,7 +131,11 @@ func exchangeIssuesVoucher(ctx context.Context, d deps, now time.Time, ex pointe
 		return voucher.Voucher{}, err
 	}
 	owner := ex.UserID
-	return d.vouchers.Create(ctx, code, offer.Value, 1, now.Add(exchangedVoucherLifetime), &owner)
+	return d.vouchers.Create(ctx, voucher.Spec{
+		Code: code, Discount: offer.Value, Percent: offer.Percent,
+		MaxDiscount: offer.MaxDiscount, MinAmount: offer.MinAmount,
+		Quota: 1, ExpiresAt: now.Add(exchangedVoucherLifetime), Owner: &owner,
+	})
 }
 
 // PointExchange.exchange + sync ExchangeSpendsPoints + ExchangeIssuesVoucher, atomik.

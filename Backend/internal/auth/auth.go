@@ -74,3 +74,19 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 func (s *Service) GetByID(ctx context.Context, id int64) (User, error) {
 	return s.q.GetUserByID(ctx, id)
 }
+
+// UsersByIDs: dipakai handler admin untuk menampilkan nama dan email pembeli.
+func (s *Service) UsersByIDs(ctx context.Context, ids []int64) (map[int64]User, error) {
+	out := make(map[int64]User, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	users, err := s.q.ListUsersByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		out[u.ID] = u
+	}
+	return out, nil
+}

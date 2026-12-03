@@ -17,6 +17,11 @@ func (s *Service) ListQuests(ctx context.Context) ([]quest.Quest, error) {
 	return newDeps(s.pool).quests.ListActive(ctx)
 }
 
+// ListAllQuests: untuk admin, termasuk quest nonaktif dan kedaluwarsa.
+func (s *Service) ListAllQuests(ctx context.Context) ([]quest.Quest, error) {
+	return newDeps(s.pool).quests.ListAll(ctx)
+}
+
 func (s *Service) ListQuestProgress(ctx context.Context, userID int64) ([]quest.Progress, error) {
 	return newDeps(s.pool).quests.ListProgressByUser(ctx, userID)
 }
@@ -40,6 +45,11 @@ func (s *Service) ListOffers(ctx context.Context) ([]pointexchange.Offer, error)
 	return out, nil
 }
 
+// ListAllOffers: untuk admin, termasuk penawaran nonaktif atau stok habis.
+func (s *Service) ListAllOffers(ctx context.Context) ([]pointexchange.Offer, error) {
+	return newDeps(s.pool).exchanges.ListAllOffers(ctx)
+}
+
 func (s *Service) ListExchanges(ctx context.Context, userID int64) ([]pointexchange.Exchange, error) {
 	return newDeps(s.pool).exchanges.ListByUser(ctx, userID)
 }
@@ -49,8 +59,8 @@ func (s *Service) ListUsableVouchers(ctx context.Context, userID int64) ([]vouch
 	return newDeps(s.pool).vouchers.UsableByOwner(ctx, userID)
 }
 
-func (s *Service) CreateVoucher(ctx context.Context, code string, discount int64, quota int32, expiresAt time.Time, owner *int64) (voucher.Voucher, error) {
-	return newDeps(s.pool).vouchers.Create(ctx, code, discount, quota, expiresAt, owner)
+func (s *Service) CreateVoucher(ctx context.Context, spec voucher.Spec) (voucher.Voucher, error) {
+	return newDeps(s.pool).vouchers.Create(ctx, spec)
 }
 
 func (s *Service) ListVouchers(ctx context.Context, page, size int32) ([]voucher.Voucher, int64, error) {
@@ -69,8 +79,8 @@ func (s *Service) DeleteQuest(ctx context.Context, id int64) error {
 	return newDeps(s.pool).quests.Delete(ctx, id)
 }
 
-func (s *Service) CreateOffer(ctx context.Context, label string, value int64, cost, stock int32) (pointexchange.Offer, error) {
-	return newDeps(s.pool).exchanges.CreateOffer(ctx, label, value, cost, stock)
+func (s *Service) CreateOffer(ctx context.Context, spec pointexchange.OfferSpec) (pointexchange.Offer, error) {
+	return newDeps(s.pool).exchanges.CreateOffer(ctx, spec)
 }
 
 func (s *Service) DeactivateOffer(ctx context.Context, id int64) (pointexchange.Offer, error) {

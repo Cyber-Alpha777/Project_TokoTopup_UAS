@@ -7,31 +7,37 @@ package admincatalog
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createGame = `-- name: CreateGame :one
-INSERT INTO games (name) VALUES ($1) RETURNING id, name, active
+const activateGame = `-- name: ActivateGame :one
+UPDATE games SET active = TRUE WHERE id = $1 RETURNING id, name, active, publisher, platform, image_url, id_label, zone_label, popular
 `
 
-func (q *Queries) CreateGame(ctx context.Context, name string) (Game, error) {
-	row := q.db.QueryRow(ctx, createGame, name)
+func (q *Queries) ActivateGame(ctx context.Context, id int64) (Game, error) {
+	row := q.db.QueryRow(ctx, activateGame, id)
 	var i Game
-	err := row.Scan(&i.ID, &i.Name, &i.Active)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Active,
+		&i.Publisher,
+		&i.Platform,
+		&i.ImageUrl,
+		&i.IDLabel,
+		&i.ZoneLabel,
+		&i.Popular,
+	)
 	return i, err
 }
 
-const createProduct = `-- name: CreateProduct :one
-INSERT INTO products (game_id, label, price) VALUES ($1, $2, $3) RETURNING id, game_id, label, price, active
+const activateProduct = `-- name: ActivateProduct :one
+UPDATE products SET active = TRUE WHERE id = $1 RETURNING id, game_id, label, price, active, category, old_price
 `
 
-type CreateProductParams struct {
-	GameID int64  `json:"game_id"`
-	Label  string `json:"label"`
-	Price  int64  `json:"price"`
-}
-
-func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (Product, error) {
-	row := q.db.QueryRow(ctx, createProduct, arg.GameID, arg.Label, arg.Price)
+func (q *Queries) ActivateProduct(ctx context.Context, id int64) (Product, error) {
+	row := q.db.QueryRow(ctx, activateProduct, id)
 	var i Product
 	err := row.Scan(
 		&i.ID,
@@ -39,12 +45,109 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 		&i.Label,
 		&i.Price,
 		&i.Active,
+		&i.Category,
+		&i.OldPrice,
+	)
+	return i, err
+}
+
+const createGame = `-- name: CreateGame :one
+INSERT INTO games (name, publisher, platform, image_url, id_label, zone_label, popular)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, name, active, publisher, platform, image_url, id_label, zone_label, popular
+`
+
+type CreateGameParams struct {
+	Name      string `json:"name"`
+	Publisher string `json:"publisher"`
+	Platform  string `json:"platform"`
+	ImageUrl  string `json:"image_url"`
+	IDLabel   string `json:"id_label"`
+	ZoneLabel string `json:"zone_label"`
+	Popular   bool   `json:"popular"`
+}
+
+func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) (Game, error) {
+	row := q.db.QueryRow(ctx, createGame,
+		arg.Name,
+		arg.Publisher,
+		arg.Platform,
+		arg.ImageUrl,
+		arg.IDLabel,
+		arg.ZoneLabel,
+		arg.Popular,
+	)
+	var i Game
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Active,
+		&i.Publisher,
+		&i.Platform,
+		&i.ImageUrl,
+		&i.IDLabel,
+		&i.ZoneLabel,
+		&i.Popular,
+	)
+	return i, err
+}
+
+const createProduct = `-- name: CreateProduct :one
+INSERT INTO products (game_id, label, price, category, old_price)
+VALUES ($1, $2, $3, $4, $5) RETURNING id, game_id, label, price, active, category, old_price
+`
+
+type CreateProductParams struct {
+	GameID   int64  `json:"game_id"`
+	Label    string `json:"label"`
+	Price    int64  `json:"price"`
+	Category string `json:"category"`
+	OldPrice int64  `json:"old_price"`
+}
+
+func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (Product, error) {
+	row := q.db.QueryRow(ctx, createProduct,
+		arg.GameID,
+		arg.Label,
+		arg.Price,
+		arg.Category,
+		arg.OldPrice,
+	)
+	var i Product
+	err := row.Scan(
+		&i.ID,
+		&i.GameID,
+		&i.Label,
+		&i.Price,
+		&i.Active,
+		&i.Category,
+		&i.OldPrice,
+	)
+	return i, err
+}
+
+const deactivateGame = `-- name: DeactivateGame :one
+UPDATE games SET active = FALSE WHERE id = $1 RETURNING id, name, active, publisher, platform, image_url, id_label, zone_label, popular
+`
+
+func (q *Queries) DeactivateGame(ctx context.Context, id int64) (Game, error) {
+	row := q.db.QueryRow(ctx, deactivateGame, id)
+	var i Game
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Active,
+		&i.Publisher,
+		&i.Platform,
+		&i.ImageUrl,
+		&i.IDLabel,
+		&i.ZoneLabel,
+		&i.Popular,
 	)
 	return i, err
 }
 
 const deactivateProduct = `-- name: DeactivateProduct :one
-UPDATE products SET active = FALSE WHERE id = $1 RETURNING id, game_id, label, price, active
+UPDATE products SET active = FALSE WHERE id = $1 RETURNING id, game_id, label, price, active, category, old_price
 `
 
 func (q *Queries) DeactivateProduct(ctx context.Context, id int64) (Product, error) {
@@ -56,34 +159,56 @@ func (q *Queries) DeactivateProduct(ctx context.Context, id int64) (Product, err
 		&i.Label,
 		&i.Price,
 		&i.Active,
+		&i.Category,
+		&i.OldPrice,
 	)
 	return i, err
 }
 
 const getGame = `-- name: GetGame :one
-SELECT id, name, active FROM games WHERE id = $1
+SELECT id, name, active, publisher, platform, image_url, id_label, zone_label, popular FROM games WHERE id = $1
 `
 
 func (q *Queries) GetGame(ctx context.Context, id int64) (Game, error) {
 	row := q.db.QueryRow(ctx, getGame, id)
 	var i Game
-	err := row.Scan(&i.ID, &i.Name, &i.Active)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Active,
+		&i.Publisher,
+		&i.Platform,
+		&i.ImageUrl,
+		&i.IDLabel,
+		&i.ZoneLabel,
+		&i.Popular,
+	)
 	return i, err
 }
 
 const getGameByName = `-- name: GetGameByName :one
-SELECT id, name, active FROM games WHERE name = $1
+SELECT id, name, active, publisher, platform, image_url, id_label, zone_label, popular FROM games WHERE name = $1
 `
 
 func (q *Queries) GetGameByName(ctx context.Context, name string) (Game, error) {
 	row := q.db.QueryRow(ctx, getGameByName, name)
 	var i Game
-	err := row.Scan(&i.ID, &i.Name, &i.Active)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Active,
+		&i.Publisher,
+		&i.Platform,
+		&i.ImageUrl,
+		&i.IDLabel,
+		&i.ZoneLabel,
+		&i.Popular,
+	)
 	return i, err
 }
 
 const getProduct = `-- name: GetProduct :one
-SELECT id, game_id, label, price, active FROM products WHERE id = $1
+SELECT id, game_id, label, price, active, category, old_price FROM products WHERE id = $1
 `
 
 func (q *Queries) GetProduct(ctx context.Context, id int64) (Product, error) {
@@ -95,12 +220,14 @@ func (q *Queries) GetProduct(ctx context.Context, id int64) (Product, error) {
 		&i.Label,
 		&i.Price,
 		&i.Active,
+		&i.Category,
+		&i.OldPrice,
 	)
 	return i, err
 }
 
 const listActiveGames = `-- name: ListActiveGames :many
-SELECT id, name, active FROM games WHERE active = TRUE ORDER BY name
+SELECT id, name, active, publisher, platform, image_url, id_label, zone_label, popular FROM games WHERE active = TRUE ORDER BY name
 `
 
 func (q *Queries) ListActiveGames(ctx context.Context) ([]Game, error) {
@@ -112,7 +239,51 @@ func (q *Queries) ListActiveGames(ctx context.Context) ([]Game, error) {
 	items := []Game{}
 	for rows.Next() {
 		var i Game
-		if err := rows.Scan(&i.ID, &i.Name, &i.Active); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Active,
+			&i.Publisher,
+			&i.Platform,
+			&i.ImageUrl,
+			&i.IDLabel,
+			&i.ZoneLabel,
+			&i.Popular,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveProducts = `-- name: ListActiveProducts :many
+SELECT p.id, p.game_id, p.label, p.price, p.active, p.category, p.old_price FROM products p JOIN games g ON g.id = p.game_id
+WHERE p.active = TRUE AND g.active = TRUE
+ORDER BY p.game_id, p.price, p.id
+`
+
+func (q *Queries) ListActiveProducts(ctx context.Context) ([]Product, error) {
+	rows, err := q.db.Query(ctx, listActiveProducts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Product{}
+	for rows.Next() {
+		var i Product
+		if err := rows.Scan(
+			&i.ID,
+			&i.GameID,
+			&i.Label,
+			&i.Price,
+			&i.Active,
+			&i.Category,
+			&i.OldPrice,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -124,7 +295,7 @@ func (q *Queries) ListActiveGames(ctx context.Context) ([]Game, error) {
 }
 
 const listActiveProductsByGame = `-- name: ListActiveProductsByGame :many
-SELECT id, game_id, label, price, active FROM products WHERE game_id = $1 AND active = TRUE ORDER BY price
+SELECT id, game_id, label, price, active, category, old_price FROM products WHERE game_id = $1 AND active = TRUE ORDER BY price
 `
 
 func (q *Queries) ListActiveProductsByGame(ctx context.Context, gameID int64) ([]Product, error) {
@@ -142,6 +313,8 @@ func (q *Queries) ListActiveProductsByGame(ctx context.Context, gameID int64) ([
 			&i.Label,
 			&i.Price,
 			&i.Active,
+			&i.Category,
+			&i.OldPrice,
 		); err != nil {
 			return nil, err
 		}
@@ -153,8 +326,176 @@ func (q *Queries) ListActiveProductsByGame(ctx context.Context, gameID int64) ([
 	return items, nil
 }
 
+const listAllGames = `-- name: ListAllGames :many
+SELECT id, name, active, publisher, platform, image_url, id_label, zone_label, popular FROM games ORDER BY name
+`
+
+func (q *Queries) ListAllGames(ctx context.Context) ([]Game, error) {
+	rows, err := q.db.Query(ctx, listAllGames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Game{}
+	for rows.Next() {
+		var i Game
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Active,
+			&i.Publisher,
+			&i.Platform,
+			&i.ImageUrl,
+			&i.IDLabel,
+			&i.ZoneLabel,
+			&i.Popular,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGamesByIDs = `-- name: ListGamesByIDs :many
+SELECT id, name, active, publisher, platform, image_url, id_label, zone_label, popular FROM games WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) ListGamesByIDs(ctx context.Context, ids []int64) ([]Game, error) {
+	rows, err := q.db.Query(ctx, listGamesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Game{}
+	for rows.Next() {
+		var i Game
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Active,
+			&i.Publisher,
+			&i.Platform,
+			&i.ImageUrl,
+			&i.IDLabel,
+			&i.ZoneLabel,
+			&i.Popular,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductsAdmin = `-- name: ListProductsAdmin :many
+SELECT id, game_id, label, price, active, category, old_price FROM products
+WHERE ($1::bigint IS NULL OR game_id = $1::bigint)
+ORDER BY game_id, price, id
+`
+
+func (q *Queries) ListProductsAdmin(ctx context.Context, gameID pgtype.Int8) ([]Product, error) {
+	rows, err := q.db.Query(ctx, listProductsAdmin, gameID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Product{}
+	for rows.Next() {
+		var i Product
+		if err := rows.Scan(
+			&i.ID,
+			&i.GameID,
+			&i.Label,
+			&i.Price,
+			&i.Active,
+			&i.Category,
+			&i.OldPrice,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductsByIDs = `-- name: ListProductsByIDs :many
+SELECT id, game_id, label, price, active, category, old_price FROM products WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) ListProductsByIDs(ctx context.Context, ids []int64) ([]Product, error) {
+	rows, err := q.db.Query(ctx, listProductsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Product{}
+	for rows.Next() {
+		var i Product
+		if err := rows.Scan(
+			&i.ID,
+			&i.GameID,
+			&i.Label,
+			&i.Price,
+			&i.Active,
+			&i.Category,
+			&i.OldPrice,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateProductDetails = `-- name: UpdateProductDetails :one
+UPDATE products SET label = $2, category = $3, price = $4, old_price = $5
+WHERE id = $1 RETURNING id, game_id, label, price, active, category, old_price
+`
+
+type UpdateProductDetailsParams struct {
+	ID       int64  `json:"id"`
+	Label    string `json:"label"`
+	Category string `json:"category"`
+	Price    int64  `json:"price"`
+	OldPrice int64  `json:"old_price"`
+}
+
+func (q *Queries) UpdateProductDetails(ctx context.Context, arg UpdateProductDetailsParams) (Product, error) {
+	row := q.db.QueryRow(ctx, updateProductDetails,
+		arg.ID,
+		arg.Label,
+		arg.Category,
+		arg.Price,
+		arg.OldPrice,
+	)
+	var i Product
+	err := row.Scan(
+		&i.ID,
+		&i.GameID,
+		&i.Label,
+		&i.Price,
+		&i.Active,
+		&i.Category,
+		&i.OldPrice,
+	)
+	return i, err
+}
+
 const updateProductPrice = `-- name: UpdateProductPrice :one
-UPDATE products SET price = $2 WHERE id = $1 RETURNING id, game_id, label, price, active
+UPDATE products SET price = $2 WHERE id = $1 RETURNING id, game_id, label, price, active, category, old_price
 `
 
 type UpdateProductPriceParams struct {
@@ -171,6 +512,8 @@ func (q *Queries) UpdateProductPrice(ctx context.Context, arg UpdateProductPrice
 		&i.Label,
 		&i.Price,
 		&i.Active,
+		&i.Category,
+		&i.OldPrice,
 	)
 	return i, err
 }

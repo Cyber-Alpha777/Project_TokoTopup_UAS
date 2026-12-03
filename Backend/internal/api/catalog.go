@@ -17,10 +17,20 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListGames(w http.ResponseWriter, r *http.Request) {
 	games, err := h.catalog.ListGames(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "terjadi kesalahan server")
+		internalError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, games)
+}
+
+// Catalog: game aktif beserta produk aktifnya dalam satu respons (untuk halaman katalog frontend).
+func (h *Handler) Catalog(w http.ResponseWriter, r *http.Request) {
+	items, err := h.catalog.Catalog(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (h *Handler) ListProducts(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +44,7 @@ func (h *Handler) ListProducts(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, admincatalog.ErrGameNotFound):
 		writeError(w, http.StatusNotFound, "game_not_found", "game tidak ditemukan")
 	case err != nil:
-		writeError(w, http.StatusInternalServerError, "internal_error", "terjadi kesalahan server")
+		internalError(w, err)
 	default:
 		writeJSON(w, http.StatusOK, products)
 	}

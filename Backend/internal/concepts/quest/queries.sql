@@ -9,6 +9,9 @@ SELECT * FROM quests
 WHERE active = TRUE AND expires_at > sqlc.arg(now)::timestamptz
 ORDER BY expires_at, id;
 
+-- name: ListAllQuests :many
+SELECT * FROM quests ORDER BY active DESC, expires_at DESC, id DESC;
+
 -- name: ListOpenQuestsForUser :many
 SELECT * FROM quests
 WHERE active = TRUE AND expires_at > sqlc.arg(now)::timestamptz

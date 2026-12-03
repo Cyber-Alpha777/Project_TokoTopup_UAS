@@ -10,17 +10,21 @@ import (
 )
 
 type voucherResponse struct {
-	ID        int64     `json:"id"`
-	Code      string    `json:"code"`
-	Discount  int64     `json:"discount"`
-	Quota     int32     `json:"quota"`
-	ExpiresAt time.Time `json:"expires_at"`
-	OwnerID   *int64    `json:"owner_id"`
-	Active    bool      `json:"active"`
+	ID          int64     `json:"id"`
+	Code        string    `json:"code"`
+	Discount    int64     `json:"discount"`
+	Percent     int32     `json:"percent"`
+	MaxDiscount int64     `json:"max_discount"`
+	MinAmount   int64     `json:"min_amount"`
+	Quota       int32     `json:"quota"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	OwnerID     *int64    `json:"owner_id"`
+	Active      bool      `json:"active"`
 }
 
 func toVoucherResponse(v voucher.Voucher) voucherResponse {
-	res := voucherResponse{ID: v.ID, Code: v.Code, Discount: v.Discount, Quota: v.Quota,
+	res := voucherResponse{ID: v.ID, Code: v.Code, Discount: v.Discount, Percent: v.Percent,
+		MaxDiscount: v.MaxDiscount, MinAmount: v.MinAmount, Quota: v.Quota,
 		ExpiresAt: v.ExpiresAt.Time, Active: v.Active}
 	if v.OwnerID.Valid {
 		id := v.OwnerID.Int64

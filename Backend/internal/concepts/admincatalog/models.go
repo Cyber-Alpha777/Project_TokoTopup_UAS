@@ -5,15 +5,23 @@
 package admincatalog
 
 type Game struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Active bool   `json:"active"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Active    bool   `json:"active"`
+	Publisher string `json:"publisher"`
+	Platform  string `json:"platform"`
+	ImageUrl  string `json:"image_url"`
+	IDLabel   string `json:"id_label"`
+	ZoneLabel string `json:"zone_label"`
+	Popular   bool   `json:"popular"`
 }
 
 type Product struct {
-	ID     int64  `json:"id"`
-	GameID int64  `json:"game_id"`
-	Label  string `json:"label"`
-	Price  int64  `json:"price"`
-	Active bool   `json:"active"`
+	ID       int64  `json:"id"`
+	GameID   int64  `json:"game_id"`
+	Label    string `json:"label"`
+	Price    int64  `json:"price"`
+	Active   bool   `json:"active"`
+	Category string `json:"category"`
+	OldPrice int64  `json:"old_price"`
 }

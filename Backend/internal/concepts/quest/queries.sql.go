@@ -167,6 +167,37 @@ func (q *Queries) ListActiveQuests(ctx context.Context, now pgtype.Timestamptz) 
 	return items, nil
 }
 
+const listAllQuests = `-- name: ListAllQuests :many
+SELECT id, label, points, target, expires_at, active FROM quests ORDER BY active DESC, expires_at DESC, id DESC
+`
+
+func (q *Queries) ListAllQuests(ctx context.Context) ([]Quest, error) {
+	rows, err := q.db.Query(ctx, listAllQuests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Quest{}
+	for rows.Next() {
+		var i Quest
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Points,
+			&i.Target,
+			&i.ExpiresAt,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenQuestsForUser = `-- name: ListOpenQuestsForUser :many
 SELECT id, label, points, target, expires_at, active FROM quests
 WHERE active = TRUE AND expires_at > $1::timestamptz

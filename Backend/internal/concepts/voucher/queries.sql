@@ -1,6 +1,6 @@
 -- name: CreateVoucher :one
-INSERT INTO vouchers (code, discount, quota, expires_at, owner_id)
-VALUES ($1, $2, $3, $4, $5) RETURNING *;
+INSERT INTO vouchers (code, discount, percent, max_discount, min_amount, quota, expires_at, owner_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;
 
 -- name: GetVoucherByCode :one
 SELECT * FROM vouchers WHERE code = $1;

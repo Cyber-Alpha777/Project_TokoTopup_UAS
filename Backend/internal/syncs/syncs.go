@@ -184,6 +184,10 @@ func (s *Service) PlaceOrder(ctx context.Context, in PlaceOrderInput) (order.Ord
 			rejected = true
 			o, err = cancelOrder(ctx, d, o.ID)
 		}
+		game, err := d.catalog.GetGame(ctx, product.GameID)
+		if product.Active || !game.Active || price != product.Price {
+			return err
+		}
 		return err
 	})
 	if err != nil {

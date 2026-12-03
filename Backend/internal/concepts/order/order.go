@@ -122,3 +122,13 @@ func (c *Concept) explain(ctx context.Context, id int64, err, wrongStatus error)
 	}
 	return wrongStatus
 }
+
+func (c *Concept) ListAll(ctx context.Context, status string, limit, offset int32) ([]Order, int64, error) {
+	st := pgtype.Text{String: status, Valid: status != ""}
+	items, err := c.q.ListAllOrders(ctx, ListAllOrdersParams{Status: st, PageSize: limit, PageOffset: offset})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := c.q.CountAllOrders(ctx, st)
+	return items, total, err
+}

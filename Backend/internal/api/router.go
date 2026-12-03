@@ -25,6 +25,7 @@ func NewRouter(h *Handler) http.Handler {
 
 	r.Get("/healthz", h.Health)
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Get("/catalog", h.Catalog)
 		r.Get("/games", h.ListGames)
 		r.Get("/games/{id}/products", h.ListProducts)
 		member := RequireRole(auth.RoleMember)
@@ -48,16 +49,30 @@ func NewRouter(h *Handler) http.Handler {
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(RequireRole(auth.RoleAdmin))
+			r.Get("/orders", h.AdminListOrders)
 			r.Post("/orders/{id}/complete", h.CompleteOrder)
+
+			r.Get("/games", h.ListAllGames)
 			r.Post("/games", h.AddGame)
+			r.Post("/games/{id}/activate", h.ActivateGame)
+			r.Post("/games/{id}/deactivate", h.DeactivateGame)
 			r.Post("/games/{id}/products", h.AddProduct)
+
+			r.Get("/products", h.ListProductsAdmin)
 			r.Patch("/products/{id}", h.UpdatePrice)
+			r.Put("/products/{id}", h.UpdateProduct)
+			r.Post("/products/{id}/activate", h.ActivateProduct)
 			r.Post("/products/{id}/deactivate", h.DeactivateProduct)
+
 			r.Post("/vouchers", h.CreateVoucher)
 			r.Get("/vouchers", h.ListVouchers)
+
+			r.Get("/quests", h.AdminListQuests)
 			r.Post("/quests", h.CreateQuest)
 			r.Post("/quests/{id}/deactivate", h.DeactivateQuest)
 			r.Delete("/quests/{id}", h.DeleteQuest)
+
+			r.Get("/offers", h.AdminListOffers)
 			r.Post("/offers", h.CreateOffer)
 			r.Post("/offers/{id}/deactivate", h.DeactivateOffer)
 		})

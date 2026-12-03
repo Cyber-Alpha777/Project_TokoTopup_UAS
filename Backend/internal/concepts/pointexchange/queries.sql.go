@@ -33,20 +33,27 @@ func (q *Queries) CreateExchange(ctx context.Context, arg CreateExchangeParams) 
 }
 
 const createOffer = `-- name: CreateOffer :one
-INSERT INTO offers (label, value, cost, stock) VALUES ($1, $2, $3, $4) RETURNING id, label, value, cost, stock, active
+INSERT INTO offers (label, value, percent, max_discount, min_amount, cost, stock)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, label, value, cost, stock, active, percent, max_discount, min_amount
 `
 
 type CreateOfferParams struct {
-	Label string `json:"label"`
-	Value int64  `json:"value"`
-	Cost  int32  `json:"cost"`
-	Stock int32  `json:"stock"`
+	Label       string `json:"label"`
+	Value       int64  `json:"value"`
+	Percent     int32  `json:"percent"`
+	MaxDiscount int64  `json:"max_discount"`
+	MinAmount   int64  `json:"min_amount"`
+	Cost        int32  `json:"cost"`
+	Stock       int32  `json:"stock"`
 }
 
 func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer, error) {
 	row := q.db.QueryRow(ctx, createOffer,
 		arg.Label,
 		arg.Value,
+		arg.Percent,
+		arg.MaxDiscount,
+		arg.MinAmount,
 		arg.Cost,
 		arg.Stock,
 	)
@@ -58,12 +65,15 @@ func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer
 		&i.Cost,
 		&i.Stock,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
 
 const deactivateOffer = `-- name: DeactivateOffer :one
-UPDATE offers SET active = FALSE WHERE id = $1 AND active = TRUE RETURNING id, label, value, cost, stock, active
+UPDATE offers SET active = FALSE WHERE id = $1 AND active = TRUE RETURNING id, label, value, cost, stock, active, percent, max_discount, min_amount
 `
 
 func (q *Queries) DeactivateOffer(ctx context.Context, id int64) (Offer, error) {
@@ -76,12 +86,15 @@ func (q *Queries) DeactivateOffer(ctx context.Context, id int64) (Offer, error) 
 		&i.Cost,
 		&i.Stock,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
 
 const getOffer = `-- name: GetOffer :one
-SELECT id, label, value, cost, stock, active FROM offers WHERE id = $1
+SELECT id, label, value, cost, stock, active, percent, max_discount, min_amount FROM offers WHERE id = $1
 `
 
 func (q *Queries) GetOffer(ctx context.Context, id int64) (Offer, error) {
@@ -94,12 +107,15 @@ func (q *Queries) GetOffer(ctx context.Context, id int64) (Offer, error) {
 		&i.Cost,
 		&i.Stock,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }
 
 const listActiveOffers = `-- name: ListActiveOffers :many
-SELECT id, label, value, cost, stock, active FROM offers WHERE active = TRUE ORDER BY cost, id
+SELECT id, label, value, cost, stock, active, percent, max_discount, min_amount FROM offers WHERE active = TRUE ORDER BY cost, id
 `
 
 func (q *Queries) ListActiveOffers(ctx context.Context) ([]Offer, error) {
@@ -118,6 +134,43 @@ func (q *Queries) ListActiveOffers(ctx context.Context) ([]Offer, error) {
 			&i.Cost,
 			&i.Stock,
 			&i.Active,
+			&i.Percent,
+			&i.MaxDiscount,
+			&i.MinAmount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllOffers = `-- name: ListAllOffers :many
+SELECT id, label, value, cost, stock, active, percent, max_discount, min_amount FROM offers ORDER BY active DESC, cost, id
+`
+
+func (q *Queries) ListAllOffers(ctx context.Context) ([]Offer, error) {
+	rows, err := q.db.Query(ctx, listAllOffers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Offer{}
+	for rows.Next() {
+		var i Offer
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Value,
+			&i.Cost,
+			&i.Stock,
+			&i.Active,
+			&i.Percent,
+			&i.MaxDiscount,
+			&i.MinAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -162,7 +215,7 @@ func (q *Queries) ListExchangesByUser(ctx context.Context, userID int64) ([]Exch
 const takeOfferStock = `-- name: TakeOfferStock :one
 UPDATE offers SET stock = stock - 1
 WHERE id = $1 AND active = TRUE AND stock > 0
-RETURNING id, label, value, cost, stock, active
+RETURNING id, label, value, cost, stock, active, percent, max_discount, min_amount
 `
 
 func (q *Queries) TakeOfferStock(ctx context.Context, id int64) (Offer, error) {
@@ -175,6 +228,9 @@ func (q *Queries) TakeOfferStock(ctx context.Context, id int64) (Offer, error) {
 		&i.Cost,
 		&i.Stock,
 		&i.Active,
+		&i.Percent,
+		&i.MaxDiscount,
+		&i.MinAmount,
 	)
 	return i, err
 }

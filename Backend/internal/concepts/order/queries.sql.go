@@ -59,6 +59,18 @@ func (q *Queries) CancelOrder(ctx context.Context, id int64) (Order, error) {
 	return i, err
 }
 
+const countAllOrders = `-- name: CountAllOrders :one
+SELECT count(*) FROM orders
+WHERE ($1::text IS NULL OR status = $1::text)
+`
+
+func (q *Queries) CountAllOrders(ctx context.Context, status pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countAllOrders, status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOrdersByBuyer = `-- name: CountOrdersByBuyer :one
 SELECT count(*) FROM orders
 WHERE buyer_id = $1
@@ -150,6 +162,48 @@ func (q *Queries) GetOrderForUpdate(ctx context.Context, id int64) (Order, error
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listAllOrders = `-- name: ListAllOrders :many
+SELECT id, buyer_id, product_id, in_game_id, zone_id, price, status, created_at FROM orders
+WHERE ($1::text IS NULL OR status = $1::text)
+ORDER BY created_at DESC, id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListAllOrdersParams struct {
+	Status     pgtype.Text `json:"status"`
+	PageOffset int32       `json:"page_offset"`
+	PageSize   int32       `json:"page_size"`
+}
+
+func (q *Queries) ListAllOrders(ctx context.Context, arg ListAllOrdersParams) ([]Order, error) {
+	rows, err := q.db.Query(ctx, listAllOrders, arg.Status, arg.PageOffset, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Order{}
+	for rows.Next() {
+		var i Order
+		if err := rows.Scan(
+			&i.ID,
+			&i.BuyerID,
+			&i.ProductID,
+			&i.InGameID,
+			&i.ZoneID,
+			&i.Price,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrdersByBuyer = `-- name: ListOrdersByBuyer :many

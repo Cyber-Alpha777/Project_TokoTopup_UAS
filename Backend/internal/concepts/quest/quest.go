@@ -122,3 +122,7 @@ func (c *Concept) ListOpenForUser(ctx context.Context, userID int64) ([]Quest, e
 func (c *Concept) ListProgressByUser(ctx context.Context, userID int64) ([]Progress, error) {
 	return c.q.ListProgressByUser(ctx, userID)
 }
+
+func (c *Concept) ListAll(ctx context.Context) ([]Quest, error) {
+	return c.q.ListAllQuests(ctx)
+}

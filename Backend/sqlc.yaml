@@ -12,7 +12,9 @@ sql:
         emit_empty_slices: true
 
   - engine: "postgresql"
-    schema: "migrations/00002_admincatalog.sql"
+    schema:
+      - "migrations/00002_admincatalog.sql"
+      - "migrations/00010_admincatalog_fields.sql"
     queries: "internal/concepts/admincatalog/queries.sql"
     gen:
       go:
@@ -45,7 +47,9 @@ sql:
         emit_empty_slices: true
 
   - engine: "postgresql"
-    schema: "migrations/00005_voucher.sql"
+    schema:
+      - "migrations/00005_voucher.sql"
+      - "migrations/00011_voucher_rules.sql"
     queries: "internal/concepts/voucher/queries.sql"
     gen:
       go:
@@ -81,6 +85,7 @@ sql:
     schema:
       - "migrations/00008_pointexchange.sql"
       - "migrations/00009_pointexchange_value.sql"
+      - "migrations/00012_pointexchange_rules.sql"
     queries: "internal/concepts/pointexchange/queries.sql"
     gen:
       go:

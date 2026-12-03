@@ -23,21 +23,32 @@ type createOrderRequest struct {
 	ZoneID    string `json:"zone_id" validate:"omitempty,numeric,min=3,max=5"`
 }
 
+// game_id, game_name, dan product_label hanya terisi pada respons yang diperkaya (detail dan daftar order).
 type orderResponse struct {
-	ID        int64     `json:"id"`
-	ProductID int64     `json:"product_id"`
-	InGameID  string    `json:"in_game_id"`
-	ZoneID    string    `json:"zone_id,omitempty"`
-	Price     int64     `json:"price"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID           int64     `json:"id"`
+	BuyerID      int64     `json:"buyer_id"`
+	ProductID    int64     `json:"product_id"`
+	GameID       int64     `json:"game_id,omitempty"`
+	GameName     string    `json:"game_name,omitempty"`
+	ProductLabel string    `json:"product_label,omitempty"`
+	InGameID     string    `json:"in_game_id"`
+	ZoneID       string    `json:"zone_id,omitempty"`
+	Price        int64     `json:"price"`
+	Status       string    `json:"status"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 func toOrderResponse(o order.Order) orderResponse {
 	return orderResponse{
-		ID: o.ID, ProductID: o.ProductID, InGameID: o.InGameID, ZoneID: o.ZoneID.String,
+		ID: o.ID, BuyerID: o.BuyerID, ProductID: o.ProductID, InGameID: o.InGameID, ZoneID: o.ZoneID.String,
 		Price: o.Price, Status: o.Status, CreatedAt: o.CreatedAt.Time,
 	}
+}
+
+func toOrderViewResponse(v syncs.OrderView) orderResponse {
+	res := toOrderResponse(v.Order)
+	res.GameID, res.GameName, res.ProductLabel = v.GameID, v.GameName, v.ProductLabel
+	return res
 }
 
 func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
@@ -74,14 +85,14 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	page := queryInt(r, "page", 1, 1, 1_000_000)
 	size := queryInt(r, "page_size", 10, 1, 50)
-	items, total, err := h.sync.ListOrders(r.Context(), u.ID, status, int32(page), int32(size))
+	items, total, err := h.sync.ListOrderViews(r.Context(), u.ID, status, int32(page), int32(size))
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	data := make([]orderResponse, 0, len(items))
 	for _, o := range items {
-		data = append(data, toOrderResponse(o))
+		data = append(data, toOrderViewResponse(o))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page, "page_size": size, "total": total})
 }
@@ -91,12 +102,12 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	o, err := h.sync.GetOrder(r.Context(), actorFrom(r), id)
+	o, err := h.sync.GetOrderView(r.Context(), actorFrom(r), id)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOrderResponse(o))
+	writeJSON(w, http.StatusOK, toOrderViewResponse(o))
 }
 
 func (h *Handler) CancelOrder(w http.ResponseWriter, r *http.Request) {

@@ -20,6 +20,16 @@ SELECT count(*) FROM orders
 WHERE buyer_id = sqlc.arg('buyer_id')
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text);
 
+-- name: ListAllOrders :many
+SELECT * FROM orders
+WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg('page_size') OFFSET sqlc.arg('page_offset');
+
+-- name: CountAllOrders :one
+SELECT count(*) FROM orders
+WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text);
+
 -- name: ListPendingOrdersByProduct :many
 SELECT * FROM orders WHERE product_id = $1 AND status = 'pending' ORDER BY id;
 

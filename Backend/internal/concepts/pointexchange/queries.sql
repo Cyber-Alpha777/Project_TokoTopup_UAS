@@ -1,11 +1,15 @@
 -- name: CreateOffer :one
-INSERT INTO offers (label, value, cost, stock) VALUES ($1, $2, $3, $4) RETURNING *;
+INSERT INTO offers (label, value, percent, max_discount, min_amount, cost, stock)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
 
 -- name: GetOffer :one
 SELECT * FROM offers WHERE id = $1;
 
 -- name: ListActiveOffers :many
 SELECT * FROM offers WHERE active = TRUE ORDER BY cost, id;
+
+-- name: ListAllOffers :many
+SELECT * FROM offers ORDER BY active DESC, cost, id;
 
 -- name: TakeOfferStock :one
 UPDATE offers SET stock = stock - 1

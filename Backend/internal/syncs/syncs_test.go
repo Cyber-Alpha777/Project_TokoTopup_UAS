@@ -102,7 +102,8 @@ func (f fx) placeOrder(t *testing.T) order.Order {
 
 func (f fx) newVoucher(t *testing.T, code string, discount int64, owner *int64) voucher.Voucher {
 	t.Helper()
-	v, err := f.d.vouchers.Create(ctx, code, discount, 5, time.Now().Add(time.Hour), owner)
+	v, err := f.d.vouchers.Create(ctx, voucher.Spec{Code: code, Discount: discount, Quota: 5,
+		ExpiresAt: time.Now().Add(time.Hour), Owner: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +317,7 @@ func TestCompletedOrderAdvancesQuests(t *testing.T) {
 
 func TestExchangePoints(t *testing.T) {
 	newOffer := func(t *testing.T, f fx, cost, stock int32) pointexchange.Offer {
-		o, err := f.d.exchanges.CreateOffer(ctx, "Diskon 5rb", 5000, cost, stock)
+		o, err := f.d.exchanges.CreateOffer(ctx, pointexchange.OfferSpec{Label: "Diskon 5rb", Value: 5000, Cost: cost, Stock: stock})
 		if err != nil {
 			t.Fatal(err)
 		}

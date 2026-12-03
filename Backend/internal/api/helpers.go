@@ -116,6 +116,12 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "invalid_state", "game atau produk sudah tidak aktif")
 	case errors.Is(err, admincatalog.ErrInvalidPrice):
 		writeError(w, http.StatusBadRequest, "invalid_price", "harga harus lebih dari 0")
+	case errors.Is(err, voucher.ErrBelowMinimum):
+		writeError(w, http.StatusConflict, "voucher_min_amount", "nilai pembelian belum memenuhi minimal voucher")
+	case errors.Is(err, admincatalog.ErrInvalidDetails):
+		writeError(w, http.StatusBadRequest, "invalid_details", "platform, label, kategori, atau harga coret tidak valid")
+	case errors.Is(err, admincatalog.ErrAlreadyActive):
+		writeError(w, http.StatusConflict, "invalid_state", "game atau produk sudah aktif")
 	default:
 		internalError(w, err)
 	}

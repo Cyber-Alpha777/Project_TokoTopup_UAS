@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	ErrInvalidInput    = errors.New("voucher: kode, diskon, kuota, atau masa berlaku tidak valid")
+	ErrInvalidInput    = errors.New("voucher: kode, aturan potongan, kuota, atau masa berlaku tidak valid")
 	ErrCodeTaken       = errors.New("voucher: kode sudah dipakai")
 	ErrNotFound        = errors.New("voucher: voucher tidak ditemukan")
 	ErrInactive        = errors.New("voucher: voucher tidak aktif")
@@ -21,9 +21,34 @@ var (
 	ErrNotOwner        = errors.New("voucher: voucher ini milik user lain")
 	ErrAlreadyRedeemed = errors.New("voucher: voucher sudah pernah dipakai user ini")
 	ErrNoRedemption    = errors.New("voucher: tidak ada pemakaian voucher untuk order ini")
+	ErrBelowMinimum    = errors.New("voucher: nilai pembelian belum memenuhi minimal voucher")
 )
 
-// Concept harus dipanggil di dalam satu transaksi (lihat syncs.inTx) agar redeem
+// Spec adalah aturan sebuah voucher. Pilih SATU jenis potongan:
+//   - nominal: Discount > 0, Percent = 0, MaxDiscount = 0
+//   - persen : Percent 1-100, MaxDiscount > 0 (batas potongan), Discount = 0
+//
+// MinAmount = minimal nilai pembelian (0 = tanpa minimal). Owner nil = voucher umum.
+type Spec struct {
+	Code        string
+	Discount    int64
+	Percent     int32
+	MaxDiscount int64
+	MinAmount   int64
+	Quota       int32
+	ExpiresAt   time.Time
+	Owner       *int64
+}
+
+// DiscountFor menghitung potongan untuk nilai pembelian amount (dibulatkan ke bawah).
+func (v Voucher) DiscountFor(amount int64) int64 {
+	if v.Percent > 0 {
+		return min(amount*int64(v.Percent)/100, v.MaxDiscount)
+	}
+	return v.Discount
+}
+
+// Concept harus dipanggil di dalam satu transaksi (lihat syncs.tx) agar redeem
 // (kuota berkurang + redemption dibuat) dan release bersifat atomik.
 type Concept struct {
 	q   *Queries
@@ -36,11 +61,17 @@ func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Val
 
 func NormalizeCode(code string) string { return strings.ToUpper(strings.TrimSpace(code)) }
 
-// create — requires: code belum dipakai; discount > 0; quota > 0 (+ expiresAt di masa depan)
-// owner nil = voucher umum.
-func (c *Concept) Create(ctx context.Context, code string, discount int64, quota int32, expiresAt time.Time, owner *int64) (Voucher, error) {
-	code = NormalizeCode(code)
-	if len(code) < 3 || len(code) > 30 || discount <= 0 || quota <= 0 || !expiresAt.After(c.now()) {
+// create — requires: code belum dipakai; aturan potongan sah (lihat Spec); quota > 0;
+// minAmount >= 0 (+ expiresAt di masa depan)
+func (c *Concept) Create(ctx context.Context, s Spec) (Voucher, error) {
+	code := NormalizeCode(s.Code)
+	if len(code) < 3 || len(code) > 30 || s.Quota <= 0 || s.MinAmount < 0 || !s.ExpiresAt.After(c.now()) {
+		return Voucher{}, ErrInvalidInput
+	}
+	switch {
+	case s.Percent == 0 && s.Discount > 0 && s.MaxDiscount == 0: // nominal
+	case s.Percent >= 1 && s.Percent <= 100 && s.MaxDiscount > 0 && s.Discount == 0: // persen
+	default:
 		return Voucher{}, ErrInvalidInput
 	}
 	if _, err := c.q.GetVoucherByCode(ctx, code); err == nil {
@@ -49,11 +80,12 @@ func (c *Concept) Create(ctx context.Context, code string, discount int64, quota
 		return Voucher{}, err
 	}
 	var o pgtype.Int8
-	if owner != nil {
-		o = pgtype.Int8{Int64: *owner, Valid: true}
+	if s.Owner != nil {
+		o = pgtype.Int8{Int64: *s.Owner, Valid: true}
 	}
 	v, err := c.q.CreateVoucher(ctx, CreateVoucherParams{
-		Code: code, Discount: discount, Quota: quota, ExpiresAt: ts(expiresAt), OwnerID: o,
+		Code: code, Discount: s.Discount, Percent: s.Percent, MaxDiscount: s.MaxDiscount,
+		MinAmount: s.MinAmount, Quota: s.Quota, ExpiresAt: ts(s.ExpiresAt), OwnerID: o,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -62,10 +94,11 @@ func (c *Concept) Create(ctx context.Context, code string, discount int64, quota
 	return v, err
 }
 
-// redeem — requires: voucher ada, active, belum kedaluwarsa, quota > 0, user belum memakainya
-// (+ jika voucher punya owner, owner harus user yang sama)
-// effects: Redemption dibuat; quota berkurang 1; mengembalikan discount
-func (c *Concept) Redeem(ctx context.Context, code string, user, order int64) (int64, error) {
+// redeem — requires: voucher ada, active, belum kedaluwarsa, quota > 0, user belum memakainya,
+// amount >= minAmount (+ jika voucher punya owner, owner harus user yang sama)
+// effects: Redemption dibuat; quota berkurang 1; mengembalikan discount untuk nilai amount
+// amount hanyalah angka nilai pembelian dari pemanggil; Voucher tidak mengenal Order.
+func (c *Concept) Redeem(ctx context.Context, code string, user, order, amount int64) (int64, error) {
 	v, err := c.q.GetVoucherByCode(ctx, NormalizeCode(code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
@@ -82,6 +115,12 @@ func (c *Concept) Redeem(ctx context.Context, code string, user, order int64) (i
 		return 0, ErrNotOwner
 	case v.Quota <= 0:
 		return 0, ErrQuotaExhausted
+	case amount < v.MinAmount:
+		return 0, ErrBelowMinimum
+	}
+	discount := v.DiscountFor(amount)
+	if discount <= 0 {
+		return 0, ErrBelowMinimum
 	}
 	// UPDATE atomik "WHERE quota > 0": aman dari dua user yang menebus kuota terakhir bersamaan
 	if _, err := c.q.DecrementQuota(ctx, v.ID); errors.Is(err, pgx.ErrNoRows) {
@@ -98,7 +137,7 @@ func (c *Concept) Redeem(ctx context.Context, code string, user, order int64) (i
 	if err != nil {
 		return 0, err
 	}
-	return v.Discount, nil
+	return discount, nil
 }
 
 // release — requires: ada Redemption untuk order itu
