@@ -1,26 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import "./transaksi.css"; // CSS eksternal
 import QrDummy from "./QrDummy";
 import { fmtDate, idr } from "@/lib/games";
-import { fileComplaint, setOrderStatus, useNowSec, useStore, type Order } from "@/lib/store";
+import { api, type OrderStatus as Status, type Payment } from "@/lib/api";
+import { refreshPoints, useSession } from "@/lib/session";
+import { useNowSec } from "@/lib/store";
+import { useFetch } from "@/lib/useFetch";
 
 const PAY_WINDOW = 60 * 60; // detik (60 menit)
 
-const meta = {
+const meta: Record<Status, { icon: string; title: string; ring: string; label: string }> = {
   pending: { icon: "⏳", title: "Menunggu Pembayaran", ring: "bg-yellow-100 text-yellow-700", label: "Menunggu pembayaran" },
   sending: { icon: "🚚", title: "Pesanan Diproses", ring: "bg-blue-100 text-blue-700", label: "Diproses" },
-  success: { icon: "✓", title: "Top-up Berhasil", ring: "bg-green-100 text-green-700", label: "Berhasil" },
-  failed: { icon: "✕", title: "Pembayaran Gagal", ring: "bg-red-100 text-red-700", label: "Gagal" },
-} as const;
+  completed: { icon: "✓", title: "Top-up Berhasil", ring: "bg-green-100 text-green-700", label: "Berhasil" },
+  cancelled: { icon: "✕", title: "Pesanan Dibatalkan", ring: "bg-red-100 text-red-700", label: "Dibatalkan" },
+};
 
-const payCode = (o: Order) => {
+const payCode = (id: number, method: string) => {
   let n = 0;
-  for (const c of o.code + o.method) n = (n * 31 + c.charCodeAt(0)) % 100000000;
-  return (o.method.includes("Virtual") ? "8808" : o.method === "Indomaret" || o.method === "Alfamart" ? "PAY" : "0812") + String(n).padStart(8, "0");
+  for (const c of `${id}-${method}`) n = (n * 31 + c.charCodeAt(0)) % 100000000;
+  return (method.includes("Virtual") ? "8808" : method === "Indomaret" || method === "Alfamart" ? "PAY" : "0812") + String(n).padStart(8, "0");
 };
 
 function Row({ k, v }: { k: string; v: string }) {
@@ -32,52 +35,61 @@ function Row({ k, v }: { k: string; v: string }) {
   );
 }
 
-function ComplaintBox({ order }: { order: Order }) {
-  const [text, setText] = useState("");
-  const c = order.complaint;
-  if (c) {
+/** mode "status" = halaman setelah checkout, mode "detail" = detail dari Riwayat */
+export default function OrderStatus({ mode }: { mode: "status" | "detail" }) {
+  const { code } = useParams<{ code: string }>(); // berisi id order
+  const id = Number(code);
+  const { user, loading: sessionLoading } = useSession();
+  const nowSec = useNowSec();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const autoCancelled = useRef(false);
+
+  const valid = Number.isInteger(id) && id > 0 && !!user;
+  const res = useFetch(`order-${id}`, () => Promise.all([api.orders.get(id), api.orders.payments(id)]), valid);
+  const reload = res.reload;
+  const order = res.data?.[0];
+  const payments: Payment[] = res.data?.[1] ?? [];
+  const waiting = [...payments].reverse().find((p) => p.status === "waiting");
+  const method = (waiting ?? payments[payments.length - 1])?.method ?? "-";
+
+  // selama belum selesai, cek status ke server tiap 5 detik
+  const active = order?.status === "pending" || order?.status === "sending";
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(reload, 5000);
+    return () => clearInterval(t);
+  }, [active, reload]);
+
+  // poin dari quest masuk saat order selesai: segarkan saldo di Navbar
+  const status = order?.status;
+  useEffect(() => { if (status === "completed") void refreshPoints(); }, [status]);
+
+  const expiresAt = order ? Math.floor(new Date(order.created_at).getTime() / 1000) + PAY_WINDOW : 0;
+  const left = order && nowSec ? Math.max(0, expiresAt - nowSec) : PAY_WINDOW;
+
+  // waktu habis -> pesanan dibatalkan
+  useEffect(() => {
+    if (order?.status === "pending" && nowSec && nowSec >= expiresAt && !autoCancelled.current) {
+      autoCancelled.current = true;
+      api.orders.cancel(order.id).then(reload, reload);
+    }
+  }, [order, nowSec, expiresAt, reload]);
+
+  if (sessionLoading || (valid && res.loading)) return <p className="text-center text-gray-500">Memuat pesanan...</p>;
+  if (!user) {
     return (
-      <div className="mt-6 rounded-lg bg-gray-50 p-4 text-sm dark:bg-gray-700/50">
-        <p className="font-semibold">Komplain {c.resolved ? "sudah ditangani" : "sedang diproses admin"}</p>
-        <p className="mt-1 text-gray-600 dark:text-gray-300">“{c.text}”</p>
-        {c.reply && <p className="mt-2 text-indigo-600"><b>Balasan admin:</b> {c.reply}</p>}
+      <div className="vs-card mx-auto max-w-md p-8 text-center">
+        <p className="text-lg font-bold">Masuk dulu untuk melihat pesanan</p>
+        <Link href="/login" className="mt-4 inline-block rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white">Masuk</Link>
       </div>
     );
   }
-  return (
-    <div className="mt-6 border-t border-gray-100 pt-4 dark:border-gray-700">
-      <p className="text-sm font-semibold">Ada masalah dengan pesanan ini?</p>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Jelaskan masalahmu..."
-        className="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-gray-600 dark:bg-gray-800" />
-      <button disabled={text.trim().length < 5} onClick={() => fileComplaint(order.code, text.trim())}
-        className="mt-2 rounded-lg border border-gray-300 px-4 py-1.5 text-sm font-semibold hover:border-indigo-500 disabled:opacity-50 dark:border-gray-600">
-        Ajukan Komplain
-      </button>
-    </div>
-  );
-}
-
-/** mode "status" = halaman setelah checkout, mode "detail" = detail dari Riwayat */
-export default function OrderStatus({ mode }: { mode: "status" | "detail" }) {
-  const { code } = useParams<{ code: string }>();
-  const s = useStore();
-  const nowSec = useNowSec();
-  const [checking, setChecking] = useState(false);
-  const order = s.orders.find((o) => o.code === code);
-
-  const expiresAt = order ? Math.floor(order.createdAt / 1000) + PAY_WINDOW : 0;
-  const left = order && nowSec ? Math.max(0, expiresAt - nowSec) : PAY_WINDOW;
-
-  // waktu habis -> pesanan otomatis gagal
-  useEffect(() => {
-    if (order?.status === "pending" && !order.seed && nowSec && nowSec >= expiresAt) setOrderStatus(order.code, "failed");
-  }, [order, nowSec, expiresAt]);
-
   if (!order) {
     return (
       <div className="vs-card mx-auto max-w-md p-8 text-center">
         <p className="text-lg font-bold">Pesanan tidak ditemukan</p>
-        <p className="mt-1 text-sm text-gray-500">Kode pesanan {code} tidak ada di perangkat ini.</p>
+        <p className="mt-1 text-sm text-gray-500">Pesanan {code} tidak ada di akunmu.</p>
         <Link href="/" className="mt-4 inline-block rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white">Kembali ke Beranda</Link>
       </div>
     );
@@ -87,10 +99,14 @@ export default function OrderStatus({ mode }: { mode: "status" | "detail" }) {
   const mm = String(Math.floor(left / 60)).padStart(2, "0");
   const ss = String(left % 60).padStart(2, "0");
 
-  const checkPayment = () => {
-    setChecking(true);
-    setTimeout(() => { setOrderStatus(order.code, "success"); setChecking(false); }, 1200);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setMsg("");
+    try { await fn(); reload(); } catch (e) { setMsg(e instanceof Error ? e.message : "Terjadi kesalahan."); }
+    setBusy(false);
   };
+  const checkPayment = () => { if (waiting) void run(() => api.payments.confirm(waiting.id)); };
+  const cancelOrder = () => void run(() => api.orders.cancel(order.id));
 
   return (
     <div className="mx-auto grid max-w-3xl gap-6 md:grid-cols-[1fr_260px]">
@@ -101,35 +117,35 @@ export default function OrderStatus({ mode }: { mode: "status" | "detail" }) {
           <p className="mt-1 text-sm text-gray-500">
             {order.status === "pending" && "Selesaikan pembayaran sebelum waktu habis. Pesanan otomatis batal jika waktu habis."}
             {order.status === "sending" && "Pembayaran diterima. Admin sedang memproses pengiriman item ke akun game."}
-            {order.status === "success" && `Item sudah dikirim ke akun game. Struk dikirim ke ${order.email}.`}
-            {order.status === "failed" && "Pembayaran tidak berhasil diproses atau waktu habis. Tidak ada item yang dikirim."}
+            {order.status === "completed" && "Item sudah dikirim ke akun game. Cek halaman Voucher untuk kemajuan misimu."}
+            {order.status === "cancelled" && "Pesanan dibatalkan atau waktu pembayaran habis. Tidak ada item yang dikirim."}
           </p>
         </div>
 
         <dl className="mt-6 divide-y divide-gray-100 dark:divide-gray-700">
-          <Row k="No. Pesanan" v={order.code} />
-          <Row k="Game" v={order.gameName} />
-          <Row k="ID Pemain" v={order.zoneId ? `${order.playerId} (${order.zoneId})` : order.playerId} />
-          <Row k="Item" v={order.item} />
-          <Row k="Metode" v={order.method} />
-          {order.discount > 0 && <Row k="Diskon voucher" v={`- ${idr(order.discount)}`} />}
-          <Row k="Total" v={idr(order.total)} />
+          <Row k="No. Pesanan" v={`#${order.id}`} />
+          <Row k="Game" v={order.game_name ?? "-"} />
+          <Row k="ID Pemain" v={order.zone_id ? `${order.in_game_id} (${order.zone_id})` : order.in_game_id} />
+          <Row k="Item" v={order.product_label ?? "-"} />
+          <Row k="Metode" v={method} />
+          <Row k="Total (setelah voucher)" v={idr(order.price)} />
           <Row k="Status" v={m.label} />
-          {order.status === "success" && order.paidAt && <Row k="Waktu" v={fmtDate(order.paidAt)} />}
-          {order.status === "success" && order.points > 0 && <Row k="Poin didapat" v={`+${order.points} Pt`} />}
+          <Row k="Dibuat" v={fmtDate(new Date(order.created_at).getTime())} />
         </dl>
 
+        {msg && <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">{msg}</p>}
+
         <div className="mt-6 flex flex-wrap gap-3">
-          {order.status === "pending" && mode === "status" && (
-            <button onClick={checkPayment} disabled={checking} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
-              {checking ? "Memeriksa..." : "Cek Status Pembayaran"}
+          {order.status === "pending" && mode === "status" && waiting && (
+            <button onClick={checkPayment} disabled={busy} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+              {busy ? "Memeriksa..." : "Cek Status Pembayaran"}
             </button>
           )}
-          {order.status === "failed" && (
-            <Link href={`/game/${order.gameId}`} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700">Coba Lagi</Link>
+          {order.status === "cancelled" && order.game_id && (
+            <Link href={`/game/${order.game_id}`} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700">Coba Lagi</Link>
           )}
-          {order.status === "success" && mode === "status" && (
-            <Link href={`/game/${order.gameId}`} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700">Top-up Lagi</Link>
+          {order.status === "completed" && mode === "status" && order.game_id && (
+            <Link href={`/game/${order.game_id}`} className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700">Top-up Lagi</Link>
           )}
           {mode === "detail" && (
             <Link href="/riwayat" className="flex-1 rounded-lg border border-gray-300 py-2.5 text-center text-sm font-semibold dark:border-gray-600">Kembali ke Riwayat</Link>
@@ -137,31 +153,29 @@ export default function OrderStatus({ mode }: { mode: "status" | "detail" }) {
           <Link href="/" className="flex-1 rounded-lg border border-gray-300 py-2.5 text-center text-sm font-semibold hover:border-indigo-500 dark:border-gray-600">Kembali ke Beranda</Link>
         </div>
 
-        {(order.status === "pending" || order.status === "failed") && <ComplaintBox order={order} />}
-
-        {order.status === "pending" && mode === "status" && (
-          <button onClick={() => setOrderStatus(order.code, "failed")} className="mt-4 w-full text-center text-xs text-gray-400 hover:text-red-500">
-            Simulasi: gagalkan pembayaran ini
+        {order.status === "pending" && user.role === "member" && (
+          <button onClick={cancelOrder} disabled={busy} className="mt-4 w-full text-center text-xs text-gray-400 hover:text-red-500">
+            Batalkan pesanan ini
           </button>
         )}
       </div>
 
-      {order.status === "pending" && (
+      {order.status === "pending" && waiting && (
         <aside className="vs-card h-fit p-6 text-center">
           <p className="text-xs text-gray-500">Sisa waktu pembayaran</p>
           {/* CSS INLINE: angka hitung mundur */}
           <p className="mb-5 font-mono text-4xl font-extrabold" style={{ color: left < 300 ? "#dc2626" : "inherit" }}>{mm}:{ss}</p>
-          {order.method === "QRIS" ? (
+          {waiting.method === "QRIS" ? (
             <>
               <p className="mb-2 text-sm font-semibold">Kode QRIS</p>
-              <div className="mx-auto" style={{ width: 176, height: 176 }}><QrDummy seed={order.code + order.total} /></div>
-              <p className="mt-3 text-xs text-gray-500">Scan untuk membayar {idr(order.total)}</p>
+              <div className="mx-auto" style={{ width: 176, height: 176 }}><QrDummy seed={`${order.id}-${waiting.amount}`} /></div>
+              <p className="mt-3 text-xs text-gray-500">Scan untuk membayar {idr(waiting.amount)}</p>
             </>
           ) : (
             <>
-              <p className="mb-2 text-sm font-semibold">{order.method.includes("Virtual") ? "Nomor Virtual Account" : "Kode Pembayaran"}</p>
-              <p className="rounded-lg bg-gray-100 py-3 font-mono text-lg font-bold tracking-wider dark:bg-gray-700">{payCode(order)}</p>
-              <p className="mt-3 text-xs text-gray-500">Bayar {idr(order.total)} lewat {order.method}</p>
+              <p className="mb-2 text-sm font-semibold">{waiting.method.includes("Virtual") ? "Nomor Virtual Account" : "Kode Pembayaran"}</p>
+              <p className="rounded-lg bg-gray-100 py-3 font-mono text-lg font-bold tracking-wider dark:bg-gray-700">{payCode(order.id, waiting.method)}</p>
+              <p className="mt-3 text-xs text-gray-500">Bayar {idr(waiting.amount)} lewat {waiting.method}</p>
             </>
           )}
         </aside>

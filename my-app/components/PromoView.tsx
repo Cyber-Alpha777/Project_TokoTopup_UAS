@@ -4,30 +4,36 @@ import Link from "next/link";
 import DealCard from "@/components/DealCard";
 import { useDeals } from "@/lib/catalog";
 import { idr } from "@/lib/games";
-import { useNow, useStore, voucherState } from "@/lib/store";
+import { api } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { useFetch } from "@/lib/useFetch";
 
 const steps = [
-  { t: "Top up sebagai member", d: "Masuk lalu top up game favoritmu. Top-up tanpa akun tetap bisa, tapi tanpa poin." },
-  { t: "Dapat poin", d: "Setiap IDR 300 transaksi berhasil = 1 poin. Poin masuk otomatis." },
+  { t: "Top up sebagai member", d: "Masuk lalu top up game favoritmu. Top up memerlukan akun Member." },
+  { t: "Selesaikan misi", d: "Setiap pesanan yang berstatus Berhasil menambah progres misi. Misi selesai memberi poin." },
   { t: "Tukar voucher", d: "Tukar poin di halaman Voucher, lalu pakai saat top up berikutnya." },
 ];
 
 export default function PromoView() {
   const deals = useDeals();
-  const now = useNow();
-  const vouchers = useStore().admin.vouchers.filter((v) => voucherState(v, now) === "Aktif");
+  const { user } = useSession();
+  const isMember = user?.role === "member";
+  const offers = useFetch("promo-offers", () => api.rewards.offers(), isMember);
+
   return (
     <div className="space-y-14">
       <section className="rounded-2xl bg-linear-to-br from-purple-600 to-indigo-600 px-8 py-10 text-white">
         <h1 className="text-3xl font-extrabold">Promo &amp; Reward</h1>
-        <p className="mt-2 max-w-xl text-indigo-100">Harga spesial, kumpulkan poin, dan tukar dengan voucher diskon.</p>
+        <p className="mt-2 max-w-xl text-indigo-100">Harga spesial, selesaikan misi untuk dapat poin, dan tukar dengan voucher diskon.</p>
       </section>
 
       <section>
         <h2 className="mb-5 text-2xl font-bold">Tawaran Spesial ％</h2>
-        <div className="grid gap-4 md:grid-cols-2">
-          {deals.map((d) => <DealCard key={d.game.id + d.item.id} game={d.game} item={d.item} />)}
-        </div>
+        {deals.length === 0 ? <p className="text-sm text-gray-500">Belum ada tawaran spesial saat ini.</p> : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {deals.map((d) => <DealCard key={d.game.id + d.item.id} game={d.game} item={d.item} />)}
+          </div>
+        )}
       </section>
 
       <section>
@@ -48,16 +54,20 @@ export default function PromoView() {
           <h2 className="text-2xl font-bold">Voucher yang bisa ditukar</h2>
           <Link href="/voucher" className="text-sm font-semibold text-indigo-600 hover:underline">Tukar sekarang ›</Link>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {vouchers.map((v) => (
-            <div key={v.id} className="vs-card p-4">
-              <p className="font-bold">{v.name}</p>
-              <p className="text-xs text-gray-500">Min. top up {idr(v.minTopup)}</p>
-              <p className="text-xs text-gray-500">Diskon {v.value}% (maks. {idr(v.maxDiscount)})</p>
-              <p className="mt-2 text-sm font-bold text-indigo-600">{v.cost} Pt</p>
-            </div>
-          ))}
-        </div>
+        {!isMember ? (
+          <p className="text-sm text-gray-500">Daftar voucher tampil untuk Member. <Link href="/login" className="font-semibold text-indigo-600">Masuk ›</Link></p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(offers.data ?? []).map((o) => (
+              <div key={o.id} className="vs-card p-4">
+                <p className="font-bold">{o.label}</p>
+                <p className="text-xs text-gray-500">Min. top up {idr(o.min_amount)}</p>
+                <p className="text-xs text-gray-500">{o.percent > 0 ? `Diskon ${o.percent}% (maks. ${idr(o.max_discount)})` : `Potongan ${idr(o.value)}`}</p>
+                <p className="mt-2 text-sm font-bold text-indigo-600">{o.cost} Pt</p>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

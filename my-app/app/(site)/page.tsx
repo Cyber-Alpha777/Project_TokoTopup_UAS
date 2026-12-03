@@ -3,25 +3,22 @@
 import Link from "next/link";
 import DealCard from "@/components/DealCard";
 import GameCard from "@/components/GameCard";
-import PointsPopup from "@/components/PointsPopup";
-import { useCatalog, useDeals } from "@/lib/catalog";
+import { useCatalogState, useDeals } from "@/lib/catalog";
 
 const promos = [
   { icon: "🎟️", t: "Voucher Diskon", d: "Pakai voucher hasil tukar poin untuk potongan harga di setiap pesanan.", href: "/voucher" },
-  { icon: "🏆", t: "Kumpulkan Poin", d: "Setiap top-up berhasil sebagai member menambah poin otomatis.", href: "/promo" },
+  { icon: "🏆", t: "Selesaikan Misi", d: "Pesanan yang berhasil menambah progres misi dan memberi poin.", href: "/voucher" },
   { icon: "🎁", t: "Tukar Poin", d: "Tukarkan poinmu dengan voucher diskon eksklusif.", href: "/voucher" },
 ];
 
 export default function Home() {
-  const games = useCatalog();
+  const { games, loading, error } = useCatalogState();
   const deals = useDeals();
   const popular = games.filter((g) => g.popular).slice(0, 6);
   const topDeals = deals.slice(0, 2);
 
   return (
     <div className="space-y-14">
-      <PointsPopup />
-
       <section className="rounded-2xl bg-linear-to-br from-indigo-600 to-purple-600 px-8 py-14 text-white">
         <h1 className="max-w-xl text-3xl font-bold leading-tight md:text-4xl">Top up game favoritmu, cepat dan aman.</h1>
         <p className="mt-3 max-w-lg text-indigo-100">Pilih game, masukkan ID akun, bayar, dan item langsung diproses.</p>
@@ -31,16 +28,20 @@ export default function Home() {
         </div>
       </section>
 
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">Katalog gagal dimuat: {error}. Pastikan backend berjalan.</p>}
+
       {/* Tawaran Spesial */}
-      <section>
-        <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Tawaran Spesial <span aria-hidden>％</span></h2>
-          <Link href="/promo" className="text-sm font-semibold text-indigo-600 hover:underline">Lainnya ›</Link>
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {topDeals.map((d) => <DealCard key={d.game.id + d.item.id} game={d.game} item={d.item} />)}
-        </div>
-      </section>
+      {topDeals.length > 0 && (
+        <section>
+          <div className="mb-5 flex items-center justify-between">
+            <h2 className="text-2xl font-bold">Tawaran Spesial <span aria-hidden>％</span></h2>
+            <Link href="/promo" className="text-sm font-semibold text-indigo-600 hover:underline">Lainnya ›</Link>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {topDeals.map((d) => <DealCard key={d.game.id + d.item.id} game={d.game} item={d.item} />)}
+          </div>
+        </section>
+      )}
 
       {/* Game Populer */}
       <section>
@@ -48,9 +49,11 @@ export default function Home() {
           <h2 className="text-2xl font-bold">Game Populer <span aria-hidden>★</span></h2>
           <Link href="/katalog" className="text-sm font-semibold text-indigo-600 hover:underline">Lainnya ›</Link>
         </div>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-          {popular.map((g) => <GameCard key={g.id} game={g} />)}
-        </div>
+        {loading ? <p className="text-sm text-gray-500">Memuat game...</p> : (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
+            {popular.map((g) => <GameCard key={g.id} game={g} />)}
+          </div>
+        )}
         <div className="mt-6 text-center">
           <Link href="/katalog" className="inline-block rounded-lg border border-gray-300 px-6 py-2 text-sm font-semibold hover:border-indigo-500 hover:text-indigo-600 dark:border-gray-600">
             Lihat semua {games.length} game

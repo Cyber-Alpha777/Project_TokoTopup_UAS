@@ -5,14 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import "./transaksi.css"; // CSS eksternal
 import GameCover from "./GameCover";
-import { type Game, idr, paymentGroups, voucherDiscount } from "@/lib/games";
-import { createOrder, useAccount, useNow, type OwnedVoucher } from "@/lib/store";
+import { type Game, fmtDay, idr, paymentGroups } from "@/lib/games";
+import { ApiError, api, checkout, voucherDiscount, type Voucher } from "@/lib/api";
+import { reloadCatalog } from "@/lib/catalog";
+import { useSession } from "@/lib/session";
+import { useFetch } from "@/lib/useFetch";
 
 const inputCls = (err?: boolean) =>
   `w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none transition focus:ring-2 dark:bg-gray-800 ${
     err ? "border-red-500 focus:ring-red-500/30" : "border-gray-300 focus:border-indigo-500 focus:ring-indigo-500/30 dark:border-gray-600"
   }`;
 const cardCls = "rounded-xl bg-gray-100 p-5 dark:bg-gray-800/60";
+
+const voucherName = (v: Voucher) => (v.percent > 0 ? `Diskon ${v.percent}%` : `Potongan ${idr(v.discount)}`);
 
 function StepTitle({ n, children }: { n: number; children: React.ReactNode }) {
   return (
@@ -25,52 +30,60 @@ function StepTitle({ n, children }: { n: number; children: React.ReactNode }) {
 
 export default function TopupForm({ game }: { game: Game }) {
   const router = useRouter();
-  const account = useAccount();
-  const now = useNow();
+  const { user, loading: sessionLoading } = useSession();
+  const isMember = user?.role === "member";
 
   const [view, setView] = useState<"transaksi" | "voucher">("transaksi");
   const [catIdx, setCatIdx] = useState(0);
   const [itemId, setItemId] = useState<string | null>(null);
   const [userId, setUserId] = useState("");
   const [zoneId, setZoneId] = useState("");
-  const [emailInput, setEmailInput] = useState<string | null>(null); // null = ikut email akun
   const [payment, setPayment] = useState("");
-  const [voucherUid, setVoucherUid] = useState<string | null>(null);
-  const [draftUid, setDraftUid] = useState<string | null>(null);
+  const [voucherId, setVoucherId] = useState<number | null>(null);
+  const [draftId, setDraftId] = useState<number | null>(null);
   const [touched, setTouched] = useState(false);
-  const [guestVoucherNote, setGuestVoucherNote] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [serverError, setServerError] = useState("");
 
-  const email = emailInput ?? account?.email ?? "";
   const item = game.categories.flatMap((c) => c.items).find((i) => i.id === itemId);
   const price = item?.price ?? 0;
 
-  /* ----- voucher milik member ----- */
-  const owned = (account?.vouchers ?? []).filter((v) => !v.used);
-  const isExpired = (v: OwnedVoucher) => now > 0 && new Date(v.expiryISO + "T23:59:59").getTime() < now;
-  const eligible = (v: OwnedVoucher) => !!item && !isExpired(v) && price >= v.minTopup;
-  const voucher = owned.find((v) => v.uid === voucherUid && eligible(v));
-  const discount = voucherDiscount(voucher, price);
+  /* ----- voucher milik member (hasil tukar poin) ----- */
+  const mine = useFetch("vouchers-mine", () => api.rewards.myVouchers(), isMember);
+  const owned = mine.data ?? [];
+  const eligible = (v: Voucher) => !!item && price >= v.min_amount;
+  const voucher = owned.find((v) => v.id === voucherId && eligible(v));
+  const discount = voucher ? voucherDiscount(voucher, price) : 0;
   const total = price - discount;
 
-  const draft = owned.find((v) => v.uid === draftUid);
-  const draftDiscount = voucherDiscount(draft, price);
+  const draft = owned.find((v) => v.id === draftId);
+  const draftDiscount = draft ? voucherDiscount(draft, price) : 0;
   const availableV = owned.filter(eligible);
   const unavailableV = owned.filter((v) => !eligible(v));
 
-  /* ----- validasi ----- */
+  /* ----- validasi (sama dengan aturan di backend) ----- */
   const needZone = !!game.zoneLabel;
-  const idOk = /^[A-Za-z0-9_#.\-]{4,}$/.test(userId) && (!needZone || /^\d{3,5}$/.test(zoneId));
-  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  const showErr = touched && (!idOk || !emailOk);
+  const idOk = /^[A-Za-z0-9_#.\-]{4,50}$/.test(userId) && (!needZone || /^\d{3,5}$/.test(zoneId));
+  const showErr = touched && !idOk;
 
-  const buy = () => {
+  const buy = async () => {
     setTouched(true);
-    if (!idOk || !emailOk || !item || !payment) return;
-    const order = createOrder({
-      gameId: game.id, gameName: game.name, playerId: userId, zoneId: needZone ? zoneId : "",
-      item: item.label, method: payment, price, discount, total, email, voucherUid: voucher?.uid, voucherName: voucher?.name,
-    });
-    router.push(`/status/${order.code}`);
+    if (!user) { router.push("/login"); return; }
+    if (!idOk || !item || !payment) return;
+    setBusy(true);
+    setServerError("");
+    try {
+      const { order } = await checkout({
+        productId: Number(item.id), inGameId: userId, zoneId: needZone ? zoneId : undefined,
+        method: payment, voucherCode: voucher?.code,
+      });
+      router.push(`/status/${order.id}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) { router.push("/login"); return; }
+      if (e instanceof ApiError && e.code === "product_unavailable") void reloadCatalog();
+      setServerError(e instanceof Error ? e.message : "Gagal membuat pesanan.");
+      setBusy(false);
+    }
   };
 
   /* ===================== PILIH VOUCHER ===================== */
@@ -86,9 +99,9 @@ export default function TopupForm({ game }: { game: Game }) {
             <div className="mt-8 rounded-xl bg-white p-10 text-center dark:bg-gray-800">
               <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-indigo-100 text-xl font-bold text-indigo-700">%</span>
               <p className="mt-3 text-lg font-bold">Belum ada voucher</p>
-              <p className="mt-1 text-sm text-gray-500">Tukar poin kamu dengan voucher di halaman Voucher, lalu pakai di top up.</p>
+              <p className="mt-1 text-sm text-gray-500">Selesaikan misi untuk dapat poin, tukar dengan voucher di halaman Voucher, lalu pakai di top up.</p>
               <div className="mt-5 flex justify-center gap-3">
-                <Link href="/voucher" className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Tukar Poin</Link>
+                <Link href="/voucher" className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Lihat Misi &amp; Voucher</Link>
                 <button onClick={() => setView("transaksi")} className="rounded-lg border border-gray-300 px-5 py-2 text-sm font-semibold dark:border-gray-600">Kembali</button>
               </div>
             </div>
@@ -98,12 +111,14 @@ export default function TopupForm({ game }: { game: Game }) {
                 <h3 className="mb-2 text-sm font-semibold">Voucher tersedia ({availableV.length})</h3>
                 <div className="space-y-3">
                   {availableV.map((v) => (
-                    <button key={v.uid} className="tt-option" data-selected={draftUid === v.uid} onClick={() => setDraftUid(v.uid)}>
+                    <button key={v.id} className="tt-option" data-selected={draftId === v.id} onClick={() => setDraftId(v.id)}>
                       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-lg font-bold text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200">%</span>
                       <span>
-                        <span className="block text-sm font-bold">{v.name}</span>
-                        <span className="block text-xs text-gray-500">Min. top up {idr(v.minTopup)} · Maks. diskon {idr(v.maxDiscount)}</span>
-                        <span className="block text-[11px] text-gray-400">Berlaku s.d. {v.expiry}</span>
+                        <span className="block text-sm font-bold">{voucherName(v)}</span>
+                        <span className="block text-xs text-gray-500">
+                          Min. top up {idr(v.min_amount)}{v.percent > 0 && ` · Maks. diskon ${idr(v.max_discount)}`}
+                        </span>
+                        <span className="block text-[11px] text-gray-400">Berlaku s.d. {fmtDay(v.expires_at.slice(0, 10))}</span>
                       </span>
                       <span className="tt-radio" />
                     </button>
@@ -116,13 +131,13 @@ export default function TopupForm({ game }: { game: Game }) {
                     <h3 className="mb-2 mt-6 text-sm font-semibold text-gray-500">Belum bisa dipakai ({unavailableV.length})</h3>
                     <div className="space-y-3">
                       {unavailableV.map((v) => (
-                        <button key={v.uid} className="tt-option" disabled>
+                        <button key={v.id} className="tt-option" disabled>
                           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-gray-200 text-lg font-bold text-gray-500 dark:bg-gray-700">%</span>
                           <span>
-                            <span className="block text-sm font-bold">{v.name}</span>
-                            <span className="block text-xs text-gray-500">Min. top up {idr(v.minTopup)}</span>
+                            <span className="block text-sm font-bold">{voucherName(v)}</span>
+                            <span className="block text-xs text-gray-500">Min. top up {idr(v.min_amount)}</span>
                             <span className="block text-[11px] font-medium text-gray-500">
-                              {isExpired(v) ? `Kedaluwarsa ${v.expiry}` : !item ? "Pilih nominal top up dulu" : `Belum memenuhi: tambah ${idr(v.minTopup - price)}`}
+                              {!item ? "Pilih nominal top up dulu" : `Belum memenuhi: tambah ${idr(v.min_amount - price)}`}
                             </span>
                           </span>
                           <span className="tt-radio border-dashed" />
@@ -137,7 +152,7 @@ export default function TopupForm({ game }: { game: Game }) {
               <aside className="h-fit rounded-xl bg-gray-900 p-5 text-white">
                 <h3 className="mb-4 font-bold">Ringkasan Voucher</h3>
                 <dl className="space-y-2 text-xs">
-                  <div className="flex justify-between"><dt className="text-gray-400">Voucher dipilih</dt><dd className="font-bold">{draft ? draft.name : "-"}</dd></div>
+                  <div className="flex justify-between"><dt className="text-gray-400">Voucher dipilih</dt><dd className="font-bold">{draft ? voucherName(draft) : "-"}</dd></div>
                   <div className="flex justify-between"><dt className="text-gray-400">Harga item</dt><dd className="font-bold">{idr(price)}</dd></div>
                   <div className="flex justify-between"><dt className="text-gray-400">Hemat</dt><dd className="font-bold">− {idr(draftDiscount)}</dd></div>
                 </dl>
@@ -146,11 +161,11 @@ export default function TopupForm({ game }: { game: Game }) {
                   <span className="text-xs text-gray-400">Total bayar</span>
                   <span className="text-2xl font-extrabold">{idr(price - draftDiscount)}</span>
                 </div>
-                <button disabled={!draft || !eligible(draft)} onClick={() => { setVoucherUid(draftUid); setView("transaksi"); }}
+                <button disabled={!draft || !eligible(draft)} onClick={() => { setVoucherId(draftId); setView("transaksi"); }}
                   className="mt-4 w-full rounded-lg bg-white py-2.5 text-sm font-semibold text-gray-900 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50">
                   Pakai Voucher
                 </button>
-                <button onClick={() => { setDraftUid(voucherUid); setView("transaksi"); }}
+                <button onClick={() => { setDraftId(voucherId); setView("transaksi"); }}
                   className="mt-2 w-full rounded-lg border border-gray-600 py-2.5 text-sm font-semibold hover:bg-white/10">
                   Batal
                 </button>
@@ -185,26 +200,31 @@ export default function TopupForm({ game }: { game: Game }) {
             </div>
           </div>
 
-          {!account && (
+          {!sessionLoading && !user && (
             <div className="tt-banner flex items-center justify-between gap-3 rounded-xl p-4">
               <div>
-                <p className="text-sm font-bold">Top-up tanpa akun tetap bisa.</p>
-                <p className="text-xs text-gray-500">Masuk atau daftar untuk dapat poin dari setiap top-up.</p>
+                <p className="text-sm font-bold">Masuk dulu untuk top up.</p>
+                <p className="text-xs text-gray-500">Pesanan, riwayat, dan voucher tersimpan di akun Member-mu.</p>
               </div>
               <Link href="/login" className="shrink-0 rounded-lg bg-gray-900 px-4 py-2 text-xs font-semibold text-white hover:bg-gray-700 dark:bg-white dark:text-gray-900">Masuk / Daftar</Link>
             </div>
+          )}
+          {user && !isMember && (
+            <p className="rounded-xl bg-yellow-50 p-4 text-sm text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">
+              Akun Admin tidak bisa membuat pesanan. Masuk dengan akun Member untuk top up.
+            </p>
           )}
 
           {/* Voucher */}
           <div className={cardCls}>
             <p className="mb-2 text-sm font-bold">Voucher</p>
             <button
-              onClick={() => { if (!account) setGuestVoucherNote(true); else { setDraftUid(voucherUid); setView("voucher"); } }}
+              onClick={() => { if (!user) router.push("/login"); else { setDraftId(voucherId); setView("voucher"); } }}
               className="flex w-full items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-left text-sm dark:border-gray-600 dark:bg-gray-800"
             >
               <span className="rounded border border-gray-400 px-1.5 text-[10px] font-bold">%</span>
               <span className={voucher ? "font-semibold" : "text-gray-400"}>
-                {voucher ? `${voucher.name} dipakai` : "Pilih voucher yang tersedia"}
+                {voucher ? `${voucherName(voucher)} dipakai` : "Pilih voucher yang tersedia"}
               </span>
               <span className="ml-auto text-xs font-bold">Lihat ›</span>
             </button>
@@ -212,7 +232,7 @@ export default function TopupForm({ game }: { game: Game }) {
               <p className="mt-1 text-[11px] text-green-600">Hemat {idr(discount)} dari voucher hasil tukar poin.</p>
             ) : (
               <p className="mt-1 text-[11px] text-gray-500">
-                Khusus Member. {guestVoucherNote || !account ? <>Masuk untuk memakai voucher dari poin. <Link href="/login" className="font-semibold text-indigo-600">Masuk ›</Link></> : "Voucher dari poin bisa dipakai di sini."}
+                Khusus Member. {user ? "Voucher dari poin bisa dipakai di sini." : <>Masuk untuk memakai voucher. <Link href="/login" className="font-semibold text-indigo-600">Masuk ›</Link></>}
               </p>
             )}
           </div>
@@ -220,9 +240,9 @@ export default function TopupForm({ game }: { game: Game }) {
           {/* 1. ID Pemain */}
           <section className={cardCls}>
             <StepTitle n={1}>Masukkan ID Pemain</StepTitle>
-            {showErr && !idOk && (
+            {showErr && (
               <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-300" role="alert">
-                ! Data pemain belum bisa diverifikasi. Periksa ID dan email.
+                ! Format ID belum benar. Periksa kembali ID di profil game.
               </p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -237,13 +257,7 @@ export default function TopupForm({ game }: { game: Game }) {
                 </label>
               )}
             </div>
-            {touched && !idOk && <p className="mt-1 text-xs text-red-600">ID {needZone ? "Pengguna atau ID Zona" : "Pemain"} tidak ditemukan. Periksa di profil game.</p>}
-
-            <label className="mt-3 block text-xs font-medium">
-              Email
-              <input className={`${inputCls(touched && !emailOk)} mt-1`} type="email" placeholder="raka@email.com" value={email} onChange={(e) => setEmailInput(e.target.value)} />
-            </label>
-            {touched && !emailOk && <p className="mt-1 text-xs text-red-600">Email tidak ditemukan atau formatnya salah. Struk dikirim ke email ini.</p>}
+            {touched && !idOk && <p className="mt-1 text-xs text-red-600">{needZone ? "ID Pengguna minimal 4 karakter dan ID Zona 3-5 angka." : "ID Pemain minimal 4 karakter (huruf, angka, _ # . -)."}</p>}
             <p className="mt-2 text-[11px] font-semibold text-gray-500">Di mana menemukan ID? Buka profil di dalam game.</p>
           </section>
 
@@ -304,13 +318,16 @@ export default function TopupForm({ game }: { game: Game }) {
               <div className="flex justify-between"><dt className="text-gray-400">ID Pengguna</dt><dd className="font-bold">{userId ? `${userId}${needZone && zoneId ? ` (${zoneId})` : ""}` : "-"}</dd></div>
               <div className="flex justify-between"><dt className="text-gray-400">Item</dt><dd className="font-bold">{item?.label ?? "-"}</dd></div>
               <div className="flex justify-between"><dt className="text-gray-400">Pembayaran</dt><dd className="font-bold">{payment || "-"}</dd></div>
-              {voucher && <div className="flex justify-between"><dt className="text-gray-400">{voucher.name}</dt><dd className="font-bold">− {idr(discount)}</dd></div>}
+              {voucher && <div className="flex justify-between"><dt className="text-gray-400">{voucherName(voucher)}</dt><dd className="font-bold">− {idr(discount)}</dd></div>}
             </dl>
             <div className="my-4 border-t border-gray-700" />
             <p className="text-xs text-gray-400">Total</p>
             <p className="mb-4 text-2xl font-extrabold">{idr(total)}</p>
-            <button onClick={buy} className="w-full rounded-lg bg-white py-2.5 text-sm font-semibold text-gray-900 hover:bg-indigo-50">Beli Sekarang</button>
-            {account && item && <p className="mt-3 text-center text-[11px] text-gray-400">Kamu dapat +{Math.ceil(total / 300)} poin setelah pembayaran berhasil.</p>}
+            {serverError && <p role="alert" className="mb-3 rounded-lg bg-red-500/20 px-3 py-2 text-xs text-red-200">{serverError}</p>}
+            <button onClick={buy} disabled={busy || sessionLoading} className="w-full rounded-lg bg-white py-2.5 text-sm font-semibold text-gray-900 hover:bg-indigo-50 disabled:opacity-60">
+              {busy ? "Memproses..." : user ? "Beli Sekarang" : "Masuk untuk Membeli"}
+            </button>
+            {isMember && <p className="mt-3 text-center text-[11px] text-gray-400">Poin didapat dari misi, bukan langsung dari top up. Lihat halaman Voucher.</p>}
           </div>
         </aside>
       </div>

@@ -3,15 +3,22 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import TopupForm from "./TopupForm";
-import { useCatalog } from "@/lib/catalog";
-import { useNow } from "@/lib/store";
+import { useCatalogState } from "@/lib/catalog";
 
-/** Mencari game di katalog toko (data admin), lalu menampilkan form top up. */
+/** Mencari game di katalog dari API, lalu menampilkan form top up. */
 export default function GameLoader() {
   const { id } = useParams<{ id: string }>();
-  const game = useCatalog().find((g) => g.id === id);
-  const ready = useNow() > 0;
-  if (!ready) return <p className="text-center text-gray-500">Memuat...</p>;
+  const { games, loading, error } = useCatalogState();
+  const game = games.find((g) => g.id === id);
+  if (loading) return <p className="text-center text-gray-500">Memuat...</p>;
+  if (error) {
+    return (
+      <div className="vs-card mx-auto max-w-md p-10 text-center">
+        <p className="text-lg font-bold">Katalog gagal dimuat</p>
+        <p className="mt-1 text-sm text-gray-500">{error}. Pastikan backend berjalan.</p>
+      </div>
+    );
+  }
   if (!game) {
     return (
       <div className="vs-card mx-auto max-w-md p-10 text-center">

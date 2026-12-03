@@ -4,12 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import GameCard from "./GameCard";
-import { useCatalog } from "@/lib/catalog";
+import { useCatalogState } from "@/lib/catalog";
 
 const filters = ["Semua", "Populer", "Promo"] as const;
 
 export default function KatalogView() {
-  const games = useCatalog();
+  const { games, loading, error } = useCatalogState();
   const param = useSearchParams().get("q") ?? "";
   const [typed, setTyped] = useState<string | null>(null);
   const [filter, setFilter] = useState<(typeof filters)[number]>("Semua");
@@ -41,7 +41,14 @@ export default function KatalogView() {
         </div>
       </div>
 
-      {list.length === 0 ? (
+      {loading ? (
+        <p className="mt-10 text-center text-gray-500">Memuat katalog...</p>
+      ) : error ? (
+        <div className="vs-card mt-10 p-12 text-center">
+          <p className="text-lg font-bold">Katalog gagal dimuat</p>
+          <p className="mt-1 text-sm text-gray-500">{error}. Pastikan backend berjalan lalu muat ulang halaman.</p>
+        </div>
+      ) : list.length === 0 ? (
         <div className="vs-card mt-10 p-12 text-center">
           <p className="text-4xl">🔍</p>
           <p className="mt-3 text-lg font-bold">Game tidak ditemukan</p>
