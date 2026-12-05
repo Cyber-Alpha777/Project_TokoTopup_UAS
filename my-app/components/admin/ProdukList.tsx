@@ -3,31 +3,36 @@
 import { useState } from "react";
 import Link from "next/link";
 import { idr } from "@/lib/games";
-import { adminUpdate, useStore, type AdminProduct } from "@/lib/store";
-import { Modal, PageHeader, Pagination, Pill, Toast, btn, inputCls, margin, takeFlash, usePaged } from "./ui";
+import { api, type Product } from "@/lib/api";
+import { useFetch } from "@/lib/useFetch";
+import { ErrorBox, Loading } from "./state";
+import { ErrorBanner, Modal, PageHeader, Pagination, Pill, Toast, btn, inputCls, takeFlash, usePaged } from "./ui";
 
 type Mode = "percent" | "nominal";
 const NUM = /^[+-]?\d+([.,]\d+)?$/;
 
 export default function ProdukList() {
-  const s = useStore();
-  const { games, products } = s.admin;
-  const gameName = (id: string) => games.find((g) => g.id === id)?.name.split(":")[0] ?? id;
+  const res = useFetch("admin-catalog", () => Promise.all([api.admin.games(), api.admin.products()]));
+  const games = res.data?.[0] ?? [];
+  const products = res.data?.[1] ?? [];
+  const gameName = (id: number) => games.find((g) => g.id === id)?.name.split(":")[0] ?? String(id);
 
   const [q, setQ] = useState("");
   const [gameF, setGameF] = useState("");
   const [statusF, setStatusF] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<number[]>([]);
   const [step, setStep] = useState<null | "form" | "confirm">(null);
   const [mode, setMode] = useState<Mode>("percent");
   const [value, setValue] = useState("");
   const [toast, setToast] = useState<string | null>(takeFlash);
-  const [del, setDel] = useState<AdminProduct | null>(null);
+  const [off, setOff] = useState<Product | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
 
   const list = products.filter((p) =>
-    (!gameF || p.gameId === gameF) &&
+    (!gameF || String(p.game_id) === gameF) &&
     (!statusF || (statusF === "on") === p.active) &&
-    (gameName(p.gameId) + " " + p.label).toLowerCase().includes(q.trim().toLowerCase())
+    (gameName(p.game_id) + " " + p.label).toLowerCase().includes(q.trim().toLowerCase())
   );
   const pg = usePaged(list, 8);
 
@@ -38,25 +43,51 @@ export default function ProdukList() {
   const valid = formatOk && preview.every((x) => x.next > 0);
   const showError = value.trim() !== "" && !valid;
 
-  const toggle = (id: string) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const allOnPage = pg.slice.length > 0 && pg.slice.every((p) => selected.includes(p.id));
   const toggleAll = () => setSelected((cur) => allOnPage ? cur.filter((id) => !pg.slice.some((p) => p.id === id)) : [...new Set([...cur, ...pg.slice.map((p) => p.id)])]);
 
-  const save = () => {
-    adminUpdate((a) => ({ ...a, products: a.products.map((p) => preview.find((x) => x.p.id === p.id) ? { ...p, price: preview.find((x) => x.p.id === p.id)!.next } : p) }));
-    setToast(`Harga ${chosen.length} produk berhasil diperbarui`);
-    setSelected([]); setValue(""); setStep(null);
+  const setActive = async (p: Product, active: boolean) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await api.admin.setProductActive(p.id, active);
+      setToast(`Produk ${gameName(p.game_id)} ${p.label} ${active ? "diaktifkan" : "dinonaktifkan"}`);
+      res.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal mengubah status produk.");
+    }
+    setBusy(false);
+    setOff(null);
   };
-  const close = () => { setStep(null); };
 
-  const names = chosen.slice(0, 3).map((p) => `${gameName(p.gameId)} ${p.label}`).join(", ") + (chosen.length > 3 ? ` +${chosen.length - 3} lainnya` : "");
+  const save = async () => {
+    setBusy(true);
+    setErr("");
+    let done = 0;
+    try {
+      for (const x of preview) { await api.admin.updatePrice(x.p.id, x.next); done++; }
+      setToast(`Harga ${done} produk berhasil diperbarui`);
+      setSelected([]);
+      setValue("");
+    } catch (e) {
+      setErr(`${e instanceof Error ? e.message : "Gagal memperbarui harga."} (${done} dari ${preview.length} produk sudah diperbarui)`);
+    }
+    res.reload();
+    setBusy(false);
+    setStep(null);
+  };
+  const close = () => setStep(null);
+
+  const names = chosen.slice(0, 3).map((p) => `${gameName(p.game_id)} ${p.label}`).join(", ") + (chosen.length > 3 ? ` +${chosen.length - 3} lainnya` : "");
   const sign = num > 0 ? "+" : "";
 
   return (
     <div>
-      <PageHeader title="Kelola Produk" sub="Daftar produk dan harga jual (mengikuti harga supplier)"
+      <PageHeader title="Kelola Produk" sub="Daftar produk dan harga jual"
         right={<button disabled={selected.length === 0} onClick={() => setStep("form")} className={btn.dark}>Ubah Harga Massal</button>} />
       <Toast message={toast} onClose={() => setToast(null)} />
+      {err && <ErrorBanner>{err}</ErrorBanner>}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari game atau nominal..." className={`${inputCls()} max-w-xs`} />
@@ -77,49 +108,48 @@ export default function ProdukList() {
         </p>
       ) : <p className="mb-3 text-xs text-gray-500">Centang produk untuk mengubah harga secara massal</p>}
 
-      <div className="vs-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="ad-table">
-            <thead>
-              <tr>
-                <th className="w-8"><input type="checkbox" checked={allOnPage} onChange={toggleAll} aria-label="Pilih semua" /></th>
-                <th>Game</th><th>Produk / Nominal</th><th>Harga Supplier</th><th>Harga Jual</th><th>Margin</th><th>Status</th><th>Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pg.slice.map((p) => (
-                <tr key={p.id} data-selected={selected.includes(p.id)}>
-                  <td><input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} aria-label={`Pilih ${p.label}`} /></td>
-                  <td>{gameName(p.gameId)}</td>
-                  <td className="font-semibold">{p.label}</td>
-                  <td>{idr(p.supplier)}</td>
-                  <td className="font-semibold">{idr(p.price)}</td>
-                  <td>{margin(p.supplier, p.price)}</td>
-                  <td><Pill tone={p.active ? "green" : "gray"}>{p.active ? "Aktif" : "Nonaktif"}</Pill></td>
-                  <td className="whitespace-nowrap">
-                    <Link href={`/admin/produk/${p.id}`} className={btn.link}>Edit</Link>
-                    <span className="mx-2 text-gray-300">|</span>
-                    <button onClick={() => setDel(p)} className="text-sm font-semibold text-red-600 hover:underline">Hapus</button>
-                  </td>
+      {res.loading ? <Loading /> : res.error ? <ErrorBox error={res.error} onRetry={res.reload} /> : (
+        <div className="vs-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="ad-table">
+              <thead>
+                <tr>
+                  <th className="w-8"><input type="checkbox" checked={allOnPage} onChange={toggleAll} aria-label="Pilih semua" /></th>
+                  <th>Game</th><th>Produk / Nominal</th><th>Kategori</th><th>Harga Jual</th><th>Harga Coret</th><th>Status</th><th>Aksi</th>
                 </tr>
-              ))}
-              {pg.slice.length === 0 && <tr><td colSpan={8} className="py-10 text-center text-gray-500">Tidak ada produk yang cocok.</td></tr>}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {pg.slice.map((p) => (
+                  <tr key={p.id} data-selected={selected.includes(p.id)}>
+                    <td><input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} aria-label={`Pilih ${p.label}`} /></td>
+                    <td>{gameName(p.game_id)}</td>
+                    <td className="font-semibold">{p.label}</td>
+                    <td>{p.category}</td>
+                    <td className="font-semibold">{idr(p.price)}</td>
+                    <td>{p.old_price > 0 ? idr(p.old_price) : "-"}</td>
+                    <td><Pill tone={p.active ? "green" : "gray"}>{p.active ? "Aktif" : "Nonaktif"}</Pill></td>
+                    <td className="whitespace-nowrap">
+                      <Link href={`/admin/produk/${p.id}`} className={btn.link}>Edit</Link>
+                      <span className="mx-2 text-gray-300">|</span>
+                      {p.active
+                        ? <button onClick={() => setOff(p)} className="text-sm font-semibold text-red-600 hover:underline">Nonaktifkan</button>
+                        : <button disabled={busy} onClick={() => setActive(p, true)} className={btn.link}>Aktifkan</button>}
+                    </td>
+                  </tr>
+                ))}
+                {pg.slice.length === 0 && <tr><td colSpan={8} className="py-10 text-center text-gray-500">Tidak ada produk yang cocok.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <Pagination p={pg} total={list.length} noun="produk" />
         </div>
-        <Pagination p={pg} total={list.length} noun="produk" />
-      </div>
+      )}
 
-      {del && (
-        <Modal title="Hapus Produk?" onClose={() => setDel(null)}
-          footer={<><button onClick={() => setDel(null)} className={btn.ghost}>Batal</button>
-            <button onClick={() => {
-              adminUpdate((a) => ({ ...a, products: a.products.filter((x) => x.id !== del.id) }));
-              setSelected((cur) => cur.filter((id) => id !== del.id));
-              setToast(`Produk ${gameName(del.gameId)} ${del.label} berhasil dihapus`);
-              setDel(null);
-            }} className={btn.danger}>Ya, Hapus</button></>}>
-          <p className="text-sm text-gray-600 dark:text-gray-300">Produk {gameName(del.gameId)} {del.label} akan dihapus dari toko dan tidak bisa dikembalikan. Pesanan lama yang sudah dibuat tidak terpengaruh. Kalau hanya ingin menyembunyikannya, ubah statusnya jadi Nonaktif lewat Edit.</p>
+      {off && (
+        <Modal title="Nonaktifkan Produk?" onClose={() => setOff(null)}
+          footer={<><button onClick={() => setOff(null)} className={btn.ghost}>Batal</button>
+            <button disabled={busy} onClick={() => setActive(off, false)} className={btn.danger}>Ya, Nonaktifkan</button></>}>
+          <p className="text-sm text-gray-600 dark:text-gray-300">Produk {gameName(off.game_id)} {off.label} tidak tampil lagi di Katalog. Pesanan yang masih menunggu pembayaran untuk produk ini otomatis dibatalkan. Kamu bisa mengaktifkannya lagi kapan saja.</p>
         </Modal>
       )}
 
@@ -151,7 +181,7 @@ export default function ProdukList() {
             <div className="mt-4">
               <p className="mb-1 text-xs font-semibold">Pratinjau harga</p>
               <table className="ad-table"><thead><tr><th>Produk</th><th>Harga Lama</th><th>Harga Baru</th></tr></thead>
-                <tbody>{preview.map(({ p, next }) => <tr key={p.id}><td>{gameName(p.gameId)} {p.label}</td><td>{idr(p.price)}</td><td className="font-bold">{idr(next)}</td></tr>)}</tbody></table>
+                <tbody>{preview.map(({ p, next }) => <tr key={p.id}><td>{gameName(p.game_id)} {p.label}</td><td>{idr(p.price)}</td><td className="font-bold">{idr(next)}</td></tr>)}</tbody></table>
             </div>
           )}
         </Modal>
@@ -159,10 +189,10 @@ export default function ProdukList() {
 
       {step === "confirm" && (
         <Modal wide title="Konfirmasi Perubahan Harga" onClose={close}
-          footer={<><button onClick={() => setStep("form")} className={btn.ghost}>Kembali</button><button onClick={save} className={btn.primary}>Konfirmasi &amp; Simpan</button></>}>
+          footer={<><button onClick={() => setStep("form")} className={btn.ghost}>Kembali</button><button disabled={busy} onClick={save} className={btn.primary}>{busy ? "Menyimpan..." : "Konfirmasi & Simpan"}</button></>}>
           <table className="ad-table"><thead><tr><th>Produk</th><th>Harga Lama</th><th>Harga Baru</th></tr></thead>
-            <tbody>{preview.map(({ p, next }) => <tr key={p.id}><td>{gameName(p.gameId)} {p.label}</td><td>{idr(p.price)}</td><td className="font-bold">{idr(next)}</td></tr>)}</tbody></table>
-          <p className="mt-4 rounded-lg bg-yellow-50 px-3 py-2 text-xs text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">! Harga baru langsung berlaku di toko untuk semua pelanggan dan tercatat di log admin.</p>
+            <tbody>{preview.map(({ p, next }) => <tr key={p.id}><td>{gameName(p.game_id)} {p.label}</td><td>{idr(p.price)}</td><td className="font-bold">{idr(next)}</td></tr>)}</tbody></table>
+          <p className="mt-4 rounded-lg bg-yellow-50 px-3 py-2 text-xs text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">! Harga baru langsung berlaku di toko untuk semua pelanggan. Pesanan yang sudah dibuat memakai harga lama.</p>
           <p className="mt-3 text-xs text-gray-500">Ringkasan: {mode === "percent" ? "Persentase (%)" : "Nominal (IDR)"} | Nilai {sign}{num}{mode === "percent" ? "%" : " IDR"} | {chosen.length} produk</p>
         </Modal>
       )}

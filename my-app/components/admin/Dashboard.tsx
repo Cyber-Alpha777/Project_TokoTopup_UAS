@@ -3,14 +3,18 @@
 import { useState } from "react";
 import Link from "next/link";
 import { dayKey, idr } from "@/lib/games";
-import { useNow, useStore, type OrderStatus } from "@/lib/store";
+import { type AdminOrder, type OrderStatus } from "@/lib/api";
+import { fetchAllOrders } from "@/lib/admindata";
+import { useNow } from "@/lib/store";
+import { useFetch } from "@/lib/useFetch";
+import { ErrorBox, Loading } from "./state";
 import { PageHeader, Pill } from "./ui";
 
 export const statusMeta: Record<OrderStatus, { label: string; tone: "green" | "yellow" | "red" | "blue" }> = {
-  success: { label: "Berhasil", tone: "green" },
+  completed: { label: "Berhasil", tone: "green" },
   pending: { label: "Pending", tone: "yellow" },
   sending: { label: "Diproses", tone: "blue" },
-  failed: { label: "Gagal", tone: "red" },
+  cancelled: { label: "Dibatalkan", tone: "red" },
 };
 const DAY = 86400000;
 const DAYS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
@@ -18,52 +22,58 @@ const DAYS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 const delta = (cur: number, prev: number) =>
   prev > 0 ? `${cur >= prev ? "+" : "-"}${Math.abs(Math.round(((cur - prev) / prev) * 100))}% dari periode sebelumnya` : "Belum ada pembanding";
 
+const at = (o: AdminOrder) => new Date(o.created_at).getTime();
+
 export default function Dashboard() {
-  const s = useStore();
   const now = useNow();
   const [range, setRange] = useState(7);
+  const res = useFetch("dash-orders", () => fetchAllOrders());
 
+  const select = (
+    <select value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label="Rentang waktu"
+      className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800">
+      <option value={7}>7 Hari Terakhir</option>
+      <option value={30}>30 Hari Terakhir</option>
+    </select>
+  );
+  if (now === 0 || res.loading) return <><PageHeader title="Dashboard Admin" sub="Ringkasan penjualan" right={select} /><Loading /></>;
+  if (res.error) return <><PageHeader title="Dashboard Admin" sub="Ringkasan penjualan" /><ErrorBox error={res.error} onRetry={res.reload} /></>;
+
+  const orders = res.data ?? [];
   const inRange = (t: number, from: number) => t > now - from * DAY && t <= now;
-  const cur = s.orders.filter((o) => inRange(o.createdAt, range));
-  const prev = s.orders.filter((o) => o.createdAt > now - 2 * range * DAY && o.createdAt <= now - range * DAY);
-  const sales = (list: typeof cur) => list.filter((o) => o.status === "success").reduce((a, o) => a + o.total, 0);
+  const cur = orders.filter((o) => inRange(at(o), range));
+  const prev = orders.filter((o) => at(o) > now - 2 * range * DAY && at(o) <= now - range * DAY);
+  const sales = (list: AdminOrder[]) => list.filter((o) => o.status === "completed").reduce((a, o) => a + o.price, 0);
 
-  const pending = s.orders.filter((o) => o.status === "pending").length;
-  const openComplaints = s.orders.filter((o) => o.complaint && !o.complaint.resolved).length;
+  const pending = orders.filter((o) => o.status === "pending").length;
+  const sending = orders.filter((o) => o.status === "sending").length;
 
   // grafik per hari
   const bars = Array.from({ length: range }, (_, i) => {
     const t = now - (range - 1 - i) * DAY;
     const key = dayKey(t);
-    const total = s.orders.filter((o) => o.status === "success" && dayKey(o.createdAt) === key).reduce((a, o) => a + o.total, 0);
+    const total = orders.filter((o) => o.status === "completed" && dayKey(at(o)) === key).reduce((a, o) => a + o.price, 0);
     return { label: range === 7 ? DAYS[new Date(t).getDay()] : String(new Date(t).getDate()), total };
   });
   const max = Math.max(1, ...bars.map((b) => b.total));
 
   // produk terlaris (per game)
   const byGame = new Map<string, number>();
-  cur.filter((o) => o.status === "success").forEach((o) => byGame.set(o.gameName, (byGame.get(o.gameName) ?? 0) + 1));
+  cur.filter((o) => o.status === "completed").forEach((o) => byGame.set(o.game_name ?? "-", (byGame.get(o.game_name ?? "-") ?? 0) + 1));
   const top = [...byGame].sort((a, b) => b[1] - a[1]).slice(0, 5);
 
-  const recent = [...s.orders].sort((a, b) => b.createdAt - a.createdAt).slice(0, 4);
+  const recent = orders.slice(0, 4);
 
-  const stats = [
+  const stats: { t: string; v: string; d: string; href?: string }[] = [
     { t: "Total Penjualan", v: idr(sales(cur)), d: delta(sales(cur), sales(prev)) },
     { t: "Jumlah Pesanan", v: String(cur.length), d: delta(cur.length, prev.length) },
-    { t: "Pesanan Pending", v: String(pending), d: "Perlu dicek di Kelola Pesanan", href: "/admin/pesanan" },
-    { t: "Komplain Terbuka", v: String(openComplaints), d: "Perlu ditangani", href: "/admin/pesanan" },
+    { t: "Pesanan Pending", v: String(pending), d: "Menunggu pembayaran", href: "/admin/pesanan?status=pending" },
+    { t: "Perlu Diselesaikan", v: String(sending), d: "Sudah dibayar, item belum dikirim", href: "/admin/pesanan?status=sending" },
   ];
 
   return (
     <div>
-      <PageHeader title="Dashboard Admin" sub="Ringkasan penjualan"
-        right={
-          <select value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label="Rentang waktu"
-            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800">
-            <option value={7}>7 Hari Terakhir</option>
-            <option value={30}>30 Hari Terakhir</option>
-          </select>
-        } />
+      <PageHeader title="Dashboard Admin" sub="Ringkasan penjualan (dari pesanan terbaru, maks. 500)" right={select} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((c) => {
@@ -95,7 +105,7 @@ export default function Dashboard() {
         </section>
 
         <section className="vs-card p-5">
-          <h2 className="font-bold">Produk Terlaris</h2>
+          <h2 className="font-bold">Game Terlaris</h2>
           {top.length === 0 ? <p className="mt-4 text-sm text-gray-500">Belum ada penjualan di rentang ini.</p> : (
             <ol className="mt-4 space-y-3 text-sm">
               {top.map(([name, n], i) => (
@@ -116,14 +126,15 @@ export default function Dashboard() {
             <thead><tr><th>No. Order</th><th>Game &amp; Produk</th><th>Pelanggan</th><th>Total</th><th>Status</th></tr></thead>
             <tbody>
               {recent.map((o) => (
-                <tr key={o.code}>
-                  <td><Link href={`/admin/pesanan/${o.code}`} className="font-semibold text-indigo-600 hover:underline">{o.code}</Link></td>
-                  <td>{o.gameName.split(":")[0]} - {o.item}</td>
-                  <td>{o.owner ? "Member" : "Guest"} - {o.email}</td>
-                  <td className="font-semibold">{idr(o.total)}</td>
+                <tr key={o.id}>
+                  <td><Link href={`/admin/pesanan/${o.id}`} className="font-semibold text-indigo-600 hover:underline">#{o.id}</Link></td>
+                  <td>{(o.game_name ?? "-").split(":")[0]} - {o.product_label ?? "-"}</td>
+                  <td>{o.buyer_name} - {o.buyer_email}</td>
+                  <td className="font-semibold">{idr(o.price)}</td>
                   <td><Pill tone={statusMeta[o.status].tone}>{statusMeta[o.status].label}</Pill></td>
                 </tr>
               ))}
+              {recent.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-gray-500">Belum ada pesanan.</td></tr>}
             </tbody>
           </table>
         </div>

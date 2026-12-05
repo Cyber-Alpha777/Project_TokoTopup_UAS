@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { logout, toggleTheme, useAccount, useNow, useStore } from "@/lib/store";
+import { toggleTheme, useNow, useStore } from "@/lib/store";
+import { logout, useAccount, useSession } from "@/lib/session";
 import "./admin.css";
 
 const nav = [
@@ -12,6 +13,7 @@ const nav = [
   { href: "/admin/pesanan", label: "Kelola Pesanan", icon: "☰" },
   { href: "/admin/voucher", label: "Kelola Voucher", icon: "％" },
   { href: "/admin/game", label: "Kelola Game", icon: "◈" },
+  { href: "/admin/misi", label: "Kelola Misi", icon: "★" },
 ];
 
 /** P08 - Akses ditolak 403 (bukan Admin): dialihkan ke Beranda dalam 5 detik */
@@ -49,7 +51,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const path = usePathname();
   const account = useAccount();
   const s = useStore();
-  const ready = useNow() > 0; // false saat SSR/hidrasi (localStorage belum terbaca)
+  const { loading } = useSession();
+  const ready = useNow() > 0 && !loading; // false saat hidrasi atau sesi belum dibaca
 
   const leaving = useRef(false); // true saat admin menekan Keluar -> jangan dialihkan ke /login
 
@@ -59,7 +62,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
 
   const signOut = () => {
     leaving.current = true;
-    logout();
+    void logout();
     router.replace("/"); // kembali ke halaman user
   };
 

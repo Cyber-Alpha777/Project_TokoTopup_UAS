@@ -74,7 +74,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
     <label className="flex cursor-pointer items-center gap-3 text-sm">
       <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
         className={`relative h-5 w-9 shrink-0 rounded-full transition ${checked ? "bg-indigo-600" : "bg-gray-300 dark:bg-gray-600"}`}>
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${checked ? "left-[18px]" : "left-0.5"}`} />
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${checked ? "left-18px" : "left-0.5"}`} />
       </button>
       {label}
     </label>

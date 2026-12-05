@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { logout, toggleTheme, useAccount, useStore } from "@/lib/store";
+import { toggleTheme, useStore } from "@/lib/store";
+import { logout, useAccount } from "@/lib/session";
 
 export default function Navbar() {
   const router = useRouter();
@@ -88,7 +89,7 @@ export default function Navbar() {
                       </Link>
                     ))}
                     <button
-                      onClick={() => { logout(); setUserOpen(false); router.push("/"); }}
+                      onClick={async () => { await logout(); setUserOpen(false); router.push("/"); }}
                       className="block w-full border-t border-gray-100 px-4 py-2 text-left text-red-600 hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-700"
                     >
                       Keluar

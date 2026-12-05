@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { logout, toggleTheme, useAccount, useStore } from "@/lib/store";
+import { toggleTheme, useStore } from "@/lib/store";
+import { logout, useAccount, useSession } from "@/lib/session";
 
 export default function Settings() {
   const router = useRouter();
   const account = useAccount();
   const s = useStore();
+  const { loading } = useSession();
 
+  if (loading) return <p className="text-center text-gray-500">Memuat...</p>;
   if (!account) {
     return (
       <div className="vs-card mx-auto max-w-md p-8 text-center">
@@ -29,7 +32,7 @@ export default function Settings() {
         Mode gelap
         <input type="checkbox" checked={s.theme === "dark"} onChange={(e) => toggleTheme(e.target.checked)} />
       </label>
-      <button onClick={() => { logout(); router.push("/"); }} className="w-full rounded-lg border border-red-300 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-900/20">
+      <button onClick={async () => { await logout(); router.push("/"); }} className="w-full rounded-lg border border-red-300 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-900/20">
         Keluar
       </button>
     </div>

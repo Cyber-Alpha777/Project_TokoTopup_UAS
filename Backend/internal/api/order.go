@@ -97,14 +97,27 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page, "page_size": size, "total": total})
 }
 
+// GetOrder: member hanya bisa melihat ordernya sendiri; admin bisa melihat semua
+// dan responsnya memuat nama dan email pembeli.
 func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	o, err := h.sync.GetOrderView(r.Context(), actorFrom(r), id)
+	actor := actorFrom(r)
+	o, err := h.sync.GetOrderView(r.Context(), actor, id)
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	if actor.IsAdmin {
+		users, err := h.auth.UsersByIDs(r.Context(), []int64{o.BuyerID})
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		u := users[o.BuyerID]
+		writeJSON(w, http.StatusOK, adminOrderResponse{orderResponse: toOrderViewResponse(o), BuyerName: u.Name, BuyerEmail: u.Email})
 		return
 	}
 	writeJSON(w, http.StatusOK, toOrderViewResponse(o))

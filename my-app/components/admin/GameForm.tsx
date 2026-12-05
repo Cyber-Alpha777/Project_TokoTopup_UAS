@@ -3,74 +3,87 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { adminUpdate, newId, useStore, type Platform } from "@/lib/store";
+import { ApiError, api, type Platform } from "@/lib/api";
+import { useFetch } from "@/lib/useFetch";
 import { ErrorBanner, Field, PageHeader, Toggle, btn, inputCls, setFlash } from "./ui";
+
+const imageRe = /^(\/[A-Za-z0-9._\-/]+|https:\/\/\S+)$/; // sama dengan validasi backend
 
 export default function GameForm() {
   const router = useRouter();
-  const { games } = useStore().admin;
-  const [f, setF] = useState({ name: "", platform: "" as "" | Platform, logo: "", active: true });
+  const games = useFetch("admin-games", () => api.admin.games());
+  const [f, setF] = useState({ name: "", platform: "" as "" | Platform, publisher: "", image_url: "", id_label: "ID Pemain", zone_label: "", popular: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverErr, setServerErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const set = (k: string, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
 
-  const pickLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return set("logo", "");
-    if (!/^image\/(png|jpe?g)$/.test(file.type) || file.size > 2 * 1024 * 1024) {
-      setErrors((p) => ({ ...p, logo: "Logo harus PNG/JPG, maksimal 2 MB" }));
-      set("logo", "");
-    } else {
-      setErrors((p) => { const { logo, ...rest } = p; void logo; return rest; });
-      set("logo", file.name);
-    }
-  };
-
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const er: Record<string, string> = { ...(errors.logo ? { logo: errors.logo } : {}) };
+    const er: Record<string, string> = {};
     const name = f.name.trim();
     if (name.length < 2) er.name = "Nama game wajib diisi";
-    else if (games.some((g) => g.name.toLowerCase() === name.toLowerCase())) er.name = "Nama game sudah terdaftar";
+    else if ((games.data ?? []).some((g) => g.name.toLowerCase() === name.toLowerCase())) er.name = "Nama game sudah terdaftar";
     if (!f.platform) er.platform = "Platform wajib dipilih";
+    if (f.image_url && !imageRe.test(f.image_url)) er.image_url = "Harus berupa path (/gambar.jpg) atau URL https";
     setErrors(er);
+    setServerErr("");
     if (Object.keys(er).length) return;
 
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "game";
-    adminUpdate((a) => ({
-      ...a,
-      games: [{ id: `${slug}-${newId()}`, name, platform: f.platform as Platform, idLabel: "ID Pemain", logo: f.logo || undefined, active: f.active }, ...a.games],
-    }));
-    setFlash(`Game ${name} berhasil ditambahkan`);
-    router.push("/admin/game");
+    setBusy(true);
+    try {
+      await api.admin.addGame({
+        name, platform: f.platform as Platform, publisher: f.publisher.trim() || undefined, image_url: f.image_url || undefined,
+        id_label: f.id_label.trim() || undefined, zone_label: f.zone_label.trim() || undefined, popular: f.popular,
+      });
+      setFlash(`Game ${name} berhasil ditambahkan`);
+      router.push("/admin/game");
+    } catch (err) {
+      if (err instanceof ApiError && err.fields) setErrors(err.fields);
+      else setServerErr(err instanceof Error ? err.message : "Gagal menyimpan game.");
+      setBusy(false);
+    }
   };
 
   return (
     <div>
       <Link href="/admin/game" className={btn.link}>← Kembali ke Kelola Game</Link>
-      <div className="mt-3"><PageHeader title="Tambah Game" sub="Game baru tampil di Katalog setelah disimpan dengan status Aktif" /></div>
-      {Object.keys(errors).length > 0 && <ErrorBanner>Periksa kembali isian yang ditandai</ErrorBanner>}
+      <div className="mt-3"><PageHeader title="Tambah Game" sub="Game baru berstatus Aktif, tampil di Katalog setelah punya produk" /></div>
+      {(Object.keys(errors).length > 0 || serverErr) && <ErrorBanner>{serverErr || "Periksa kembali isian yang ditandai"}</ErrorBanner>}
 
       <form onSubmit={submit} noValidate className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="vs-card space-y-5 p-6">
           <Field label="Nama game" error={errors.name}>
             <input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Contoh: Valorant" className={inputCls(!!errors.name)} />
           </Field>
-          <Field label="Platform" error={errors.platform}>
-            <select value={f.platform} onChange={(e) => set("platform", e.target.value)} className={inputCls(!!errors.platform)}>
-              <option value="">Pilih platform</option><option>Mobile</option><option>PC</option><option>Mobile / PC</option>
-            </select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Platform" error={errors.platform}>
+              <select value={f.platform} onChange={(e) => set("platform", e.target.value)} className={inputCls(!!errors.platform)}>
+                <option value="">Pilih platform</option><option>Mobile</option><option>PC</option><option>Mobile / PC</option>
+              </select>
+            </Field>
+            <Field label="Publisher (opsional)" error={errors.publisher}>
+              <input value={f.publisher} onChange={(e) => set("publisher", e.target.value)} placeholder="Riot Games" className={inputCls(!!errors.publisher)} />
+            </Field>
+          </div>
+          <Field label="Gambar sampul (opsional)" hint="Path file di folder public (contoh /Mole.jpg) atau URL https. Kosong = sampul gradient otomatis" error={errors.image_url}>
+            <input value={f.image_url} onChange={(e) => set("image_url", e.target.value)} placeholder="/nama-game.jpg" className={inputCls(!!errors.image_url)} />
           </Field>
-          <Field label="Logo game" hint="Logo tampil di kartu game pada Katalog" error={errors.logo}>
-            <input type="file" accept="image/png,image/jpeg" onChange={pickLogo} className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-gray-100 file:px-3 file:py-2 file:text-sm file:font-semibold dark:file:bg-gray-700" />
-            <span className="mt-1 block text-xs text-gray-400">Pilih file logo (PNG/JPG, maks. 2 MB){f.logo && ` - dipilih: ${f.logo}`}</span>
-          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Label ID pemain" error={errors.id_label}>
+              <input value={f.id_label} onChange={(e) => set("id_label", e.target.value)} placeholder="ID Pemain" className={inputCls(!!errors.id_label)} />
+            </Field>
+            <Field label="Label ID zona (opsional)" hint="Isi jika game butuh ID Zona, contoh: ID Zona" error={errors.zone_label}>
+              <input value={f.zone_label} onChange={(e) => set("zone_label", e.target.value)} placeholder="ID Zona" className={inputCls(!!errors.zone_label)} />
+            </Field>
+          </div>
           <div>
-            <p className="mb-2 text-xs font-semibold">Status game</p>
-            <Toggle checked={f.active} onChange={(v) => set("active", v)} label="Aktif (tampil di Katalog)" />
+            <p className="mb-2 text-xs font-semibold">Tampilan</p>
+            <Toggle checked={f.popular} onChange={(v) => set("popular", v)} label="Tandai sebagai game populer (tampil di beranda)" />
           </div>
           <div className="flex justify-end gap-2 border-t border-gray-100 pt-4 dark:border-gray-700">
             <Link href="/admin/game" className={btn.ghost}>Batal</Link>
-            <button className={btn.primary}>Simpan Game</button>
+            <button disabled={busy} className={btn.primary}>{busy ? "Menyimpan..." : "Simpan Game"}</button>
           </div>
         </div>
 

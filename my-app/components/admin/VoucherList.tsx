@@ -2,80 +2,132 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { fmtDay } from "@/lib/games";
-import { adminUpdate, useNow, useStore, voucherState, type AdminVoucher, type VoucherState } from "@/lib/store";
-import { Modal, PageHeader, Pagination, Pill, Toast, btn, inputCls, takeFlash, usePaged } from "./ui";
+import { fmtDay, idr } from "@/lib/games";
+import { api, type Offer, type Voucher } from "@/lib/api";
+import { useNow } from "@/lib/store";
+import { useFetch } from "@/lib/useFetch";
+import { ErrorBox, Loading } from "./state";
+import { ErrorBanner, Modal, PageHeader, Pagination, Pill, Toast, btn, takeFlash } from "./ui";
 
-const tone: Record<VoucherState, "green" | "gray" | "yellow" | "red"> = { Aktif: "green", Berakhir: "gray", Terjadwal: "yellow", Nonaktif: "red" };
+const PAGE = 10;
+const rule = (x: { percent: number; value?: number; discount?: number; max_discount: number; min_amount: number }) =>
+  `${x.percent > 0 ? `Diskon ${x.percent}% (maks. ${idr(x.max_discount)})` : `Potongan ${idr(x.value ?? x.discount ?? 0)}`} · min. ${idr(x.min_amount)}`;
 
-export const fmtRange = (a: string, b: string) =>
-  a.slice(0, 4) === b.slice(0, 4) ? `${fmtDay(a).slice(0, 6)} - ${fmtDay(b)}` : `${fmtDay(a)} - ${fmtDay(b)}`;
+const offerState = (o: Offer) => (!o.active ? "Nonaktif" : o.stock <= 0 ? "Habis" : "Aktif");
+const offerTone = { Aktif: "green", Habis: "yellow", Nonaktif: "gray" } as const;
 
 export default function VoucherList() {
-  const s = useStore();
   const now = useNow();
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const [off, setOff] = useState<AdminVoucher | null>(null);
+  const [tab, setTab] = useState<"offers" | "vouchers">("offers");
+  const [page, setPage] = useState(1);
+  const [off, setOff] = useState<Offer | null>(null);
+  const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(takeFlash);
+  const [err, setErr] = useState("");
 
-  const list = s.admin.vouchers.filter((v) =>
-    (!status || voucherState(v, now) === status) && v.name.toLowerCase().includes(q.trim().toLowerCase())
-  );
-  const pg = usePaged(list, 7);
-  const setActive = (v: AdminVoucher, active: boolean) => adminUpdate((a) => ({ ...a, vouchers: a.vouchers.map((x) => (x.id === v.id ? { ...x, active } : x)) }));
+  const offers = useFetch("admin-offers", () => api.admin.offers(), tab === "offers");
+  const vouchers = useFetch(`admin-vouchers-${page}`, () => api.admin.vouchers({ page, page_size: PAGE }), tab === "vouchers");
+
+  const deactivate = async (o: Offer) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await api.admin.deactivateOffer(o.id);
+      setToast(`Voucher ${o.label} dinonaktifkan`);
+      offers.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gagal menonaktifkan voucher.");
+    }
+    setBusy(false);
+    setOff(null);
+  };
+
+  const voucherState = (v: Voucher) => {
+    if (!v.active) return "Nonaktif";
+    if (now > 0 && new Date(v.expires_at).getTime() < now) return "Berakhir";
+    if (v.quota <= 0) return "Terpakai";
+    return "Aktif";
+  };
+  const vTone = { Aktif: "green", Terpakai: "gray", Berakhir: "gray", Nonaktif: "red" } as const;
+
+  const total = vouchers.data?.total ?? 0;
 
   return (
     <div>
-      <PageHeader title="Kelola Voucher" sub="Promo dan penukaran poin Member"
+      <PageHeader title="Kelola Voucher" sub="Voucher tukar poin untuk Member dan voucher yang sudah terbit"
         right={<Link href="/admin/voucher/baru" className={btn.primary}>+ Tambah Voucher</Link>} />
       <Toast message={toast} onClose={() => setToast(null)} />
+      {err && <ErrorBanner>{err}</ErrorBanner>}
 
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama voucher..." className={`${inputCls()} max-w-xs`} />
-        <select value={status} onChange={(e) => setStatus(e.target.value)} className={`${inputCls()} w-auto`} aria-label="Status">
-          <option value="">Semua Status</option>{(["Aktif", "Berakhir", "Terjadwal", "Nonaktif"] as const).map((x) => <option key={x}>{x}</option>)}
-        </select>
+      <div className="mb-4 flex gap-2">
+        {([["offers", "Voucher Tukar Poin"], ["vouchers", "Voucher Terbit"]] as const).map(([k, l]) => (
+          <button key={k} onClick={() => { setTab(k); setPage(1); }}
+            className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition ${tab === k ? "border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900" : "border-gray-300 hover:border-indigo-500 dark:border-gray-600"}`}>
+            {l}
+          </button>
+        ))}
       </div>
-      <p className="mb-3 text-xs text-gray-500">Voucher ditukar Member di Poin &amp; Voucher lalu dipakai di Checkout.</p>
 
-      <div className="vs-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="ad-table">
-            <thead><tr><th>Nama Voucher</th><th>Diskon</th><th>Poin Tukar</th><th>Masa Berlaku</th><th>Terpakai</th><th>Status</th><th>Aksi</th></tr></thead>
-            <tbody>
-              {pg.slice.map((v) => {
-                const st = voucherState(v, now);
-                return (
-                  <tr key={v.id}>
-                    <td className="font-semibold">{v.name}</td>
-                    <td>{v.value}%</td>
-                    <td>{v.cost} poin</td>
-                    <td className="whitespace-nowrap">{fmtRange(v.startISO, v.endISO)}</td>
-                    <td>{v.used} / {v.quota}</td>
-                    <td><Pill tone={tone[st]}>{st}</Pill></td>
-                    <td className="whitespace-nowrap">
-                      <Link href={`/admin/voucher/${v.id}`} className={btn.link}>Edit</Link>
-                      <span className="mx-2 text-gray-300">|</span>
-                      {v.active
-                        ? <button onClick={() => setOff(v)} className="text-sm font-semibold text-red-600 hover:underline">Nonaktifkan</button>
-                        : <button onClick={() => { setActive(v, true); setToast(`Voucher ${v.name} diaktifkan`); }} className={btn.link}>Aktifkan</button>}
-                    </td>
-                  </tr>
-                );
-              })}
-              {pg.slice.length === 0 && <tr><td colSpan={7} className="py-10 text-center text-gray-500">Tidak ada voucher yang cocok.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-        <Pagination p={pg} total={list.length} noun="voucher" />
-      </div>
+      {tab === "offers" ? (
+        offers.loading ? <Loading /> : offers.error ? <ErrorBox error={offers.error} onRetry={offers.reload} /> : (
+          <>
+            <p className="mb-3 text-xs text-gray-500">Member menukar poin dengan voucher ini di halaman Voucher, lalu memakainya di checkout. Voucher yang sudah ditukar tetap bisa dipakai walau penawarannya dinonaktifkan.</p>
+            <div className="vs-card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="ad-table">
+                  <thead><tr><th>Nama Voucher</th><th>Aturan</th><th>Poin Tukar</th><th>Stok</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody>
+                    {(offers.data ?? []).map((o) => (
+                      <tr key={o.id}>
+                        <td className="font-semibold">{o.label}</td>
+                        <td>{rule(o)}</td>
+                        <td>{o.cost} poin</td>
+                        <td>{o.stock}</td>
+                        <td><Pill tone={offerTone[offerState(o)]}>{offerState(o)}</Pill></td>
+                        <td>{o.active ? <button onClick={() => setOff(o)} className="text-sm font-semibold text-red-600 hover:underline">Nonaktifkan</button> : <span className="text-gray-400">-</span>}</td>
+                      </tr>
+                    ))}
+                    {(offers.data ?? []).length === 0 && <tr><td colSpan={6} className="py-10 text-center text-gray-500">Belum ada voucher tukar poin.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )
+      ) : (
+        vouchers.loading ? <Loading /> : vouchers.error ? <ErrorBox error={vouchers.error} onRetry={vouchers.reload} /> : (
+          <div className="vs-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="ad-table">
+                <thead><tr><th>Kode</th><th>Aturan</th><th>Pemilik</th><th>Kuota</th><th>Berlaku s.d.</th><th>Status</th></tr></thead>
+                <tbody>
+                  {(vouchers.data?.data ?? []).map((v) => {
+                    const st = voucherState(v);
+                    return (
+                      <tr key={v.id}>
+                        <td className="font-mono font-semibold">{v.code}</td>
+                        <td>{rule(v)}</td>
+                        <td>{v.owner_id ? `Member #${v.owner_id}` : "Umum"}</td>
+                        <td>{v.quota}</td>
+                        <td className="whitespace-nowrap">{fmtDay(v.expires_at.slice(0, 10))}</td>
+                        <td><Pill tone={vTone[st]}>{st}</Pill></td>
+                      </tr>
+                    );
+                  })}
+                  {(vouchers.data?.data ?? []).length === 0 && <tr><td colSpan={6} className="py-10 text-center text-gray-500">Belum ada voucher yang terbit.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <Pagination p={{ page, setPage, pages: Math.max(1, Math.ceil(total / PAGE)), slice: [], from: total ? (page - 1) * PAGE + 1 : 0, to: Math.min(page * PAGE, total) }} total={total} noun="voucher" />
+          </div>
+        )
+      )}
 
       {off && (
         <Modal title="Nonaktifkan Voucher?" onClose={() => setOff(null)}
           footer={<><button onClick={() => setOff(null)} className={btn.ghost}>Batal</button>
-            <button onClick={() => { setActive(off, false); setToast(`Voucher ${off.name} dinonaktifkan`); setOff(null); }} className={btn.danger}>Ya, Nonaktifkan</button></>}>
-          <p className="text-sm text-gray-600 dark:text-gray-300">Voucher {off.name} tidak bisa lagi ditukar Member. Voucher yang sudah ditukar tetap bisa dipakai sampai masa berlaku habis.</p>
+            <button disabled={busy} onClick={() => deactivate(off)} className={btn.danger}>Ya, Nonaktifkan</button></>}>
+          <p className="text-sm text-gray-600 dark:text-gray-300">Voucher {off.label} tidak bisa lagi ditukar Member dan tidak bisa diaktifkan kembali. Voucher yang sudah ditukar tetap bisa dipakai sampai masa berlaku habis.</p>
         </Modal>
       )}
     </div>

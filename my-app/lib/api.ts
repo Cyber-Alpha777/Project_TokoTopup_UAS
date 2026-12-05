@@ -115,6 +115,7 @@ export const api = {
   },
   admin: {
     orders: (p: { status?: OrderStatus; page?: number; page_size?: number } = {}) => get<Page<AdminOrder>>(`/admin/orders${qs(p)}`),
+    order: (id: number) => get<AdminOrder>(`/orders/${id}`), 
     completeOrder: (id: number) => post<Order>(`/admin/orders/${id}/complete`),
 
     games: () => get<Game[]>("/admin/games"),
