@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { dayKey, idr } from "@/lib/games";
 import { type AdminOrder, type OrderStatus } from "@/lib/api";
-import { fetchAllOrders } from "@/lib/admindata";
+import { fetchAllOrders } from "@/lib/adminData";
 import { useNow } from "@/lib/store";
 import { useFetch } from "@/lib/useFetch";
 import { ErrorBox, Loading } from "./state";
