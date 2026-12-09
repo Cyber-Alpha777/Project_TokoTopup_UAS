@@ -266,7 +266,7 @@ func (c *Concept) GetProduct(ctx context.Context, id int64) (Product, error) {
 	return p, err
 }
 
-// ProductsByIDs dan GamesByIDs dipakai sync untuk melengkapi tampilan order dengan nama game/produk.
+// ProductsByIDs dan GamesByIDs dipakai sync untuk melengkapi tampilan order dengan nama game
 func (c *Concept) ProductsByIDs(ctx context.Context, ids []int64) (map[int64]Product, error) {
 	out := make(map[int64]Product, len(ids))
 	if len(ids) == 0 {

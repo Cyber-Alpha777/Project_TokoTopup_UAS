@@ -218,7 +218,7 @@ func TestDeactivateOffer(t *testing.T) {
 		}
 	})
 }
-
+//
 func TestListOffers(t *testing.T) {
 	ctx := context.Background()
 	c := newTestConcept(t)
