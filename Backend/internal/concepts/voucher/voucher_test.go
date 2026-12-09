@@ -310,7 +310,7 @@ func TestRedeemInactiveVoucher(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Gagal menonaktifkan voucher: %v", err)
 	}
-
+// new
 	_, err = c.Redeem(ctx, "INACTIVE01", 1001, 2001, 10000)
 	if !errors.Is(err, ErrInactive) {
 		t.Fatalf("expected ErrInactive, got %v", err)
