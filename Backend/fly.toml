@@ -14,7 +14,7 @@ primary_region = 'sin'
 
 [env]
   COOKIE_SECURE = 'true'
-  FRONTEND_ORIGIN = 'https://project-toko-topup-uas.vercel.app/'
+  FRONTEND_ORIGIN = 'https://project-toko-topup-uas.vercel.app'
   PAYMENT_SIMULATION = 'true'
   PORT = '8080'
 
