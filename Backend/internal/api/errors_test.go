@@ -82,12 +82,15 @@ func containsAny(s string, subs ...string) bool {
 }
 
 func TestRequestValidation(t *testing.T) {
-	t.Run("voucher: kode, diskon, kuota, dan masa berlaku wajib", func(t *testing.T) {
+	t.Run("voucher: kode, kuota, dan masa berlaku wajib; diskon opsional (bisa persen)", func(t *testing.T) {
 		f := validateStruct(createVoucherRequest{})
-		for _, field := range []string{"code", "discount", "quota", "expires_at"} {
+		for _, field := range []string{"code", "quota", "expires_at"} {
 			if f[field] == "" {
 				t.Errorf("field %s harus ditolak, fields=%v", field, f)
 			}
+		}
+		if f["discount"] != "" {
+			t.Errorf("discount harus opsional (voucher persen tidak memakainya), fields=%v", f)
 		}
 	})
 	t.Run("order: harga opsional tapi tidak boleh negatif", func(t *testing.T) {
