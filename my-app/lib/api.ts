@@ -2,7 +2,7 @@
 // request memakai credentials: "include". Set NEXT_PUBLIC_API_URL di .env.local
 // (default http://localhost:8080). Pastikan FRONTEND_ORIGIN di backend sama dengan origin Next.js.
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 /* ---------------- tipe (mengikuti respons backend) ---------------- */
 
