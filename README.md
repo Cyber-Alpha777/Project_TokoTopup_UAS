@@ -50,8 +50,8 @@ Toko top-up game online. Pembeli memilih game dan nominal, membayar, lalu admin 
 
 | Layanan | URL |
 |---|---|
-| Frontend | _(diisi nanti)_ |
-| API | _(diisi nanti)_ |
+| Frontend | https://project-toko-topup-uas.vercel.app |
+| API | https://vouchstore-api.fly.dev |
 
 ---
 
@@ -262,7 +262,7 @@ Semua dokumen desain dan laporan berada di folder [`docs/`](docs/).
 
 | Dokumen | Isi | Status |
 |---|---|---|
-| [Laporan Desain](docs/design-report.md) | Part A (masalah dan VSD) dan Part B (desain fungsional) versi final, plus tabel perubahan desain | Menyusul |
+| [Laporan Desain](docs/Laporan_Desain/) | Part A (masalah dan VSD) dan Part B (desain fungsional) versi final, plus tabel perubahan desain | Selesai |
 | [Usability Test D1](docs/usability-d1.md) | Laporan uji prototipe | Menyusul |
 | [Usability Test D2](docs/usability-d2.md) | Laporan uji aplikasi yang berjalan | Menyusul |
 | [VSD Revisit D3](docs/vsd-revisit-d3.md) | Tinjauan ulang nilai setelah pengujian | Menyusul |
