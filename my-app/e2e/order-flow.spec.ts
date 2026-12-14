@@ -22,7 +22,7 @@ test.describe("member: top up", () => {
 
     await item.getByRole("link", { name: "Detail" }).click();
     await expect(page).toHaveURL(`/riwayat/${id}`);
-    await expect(page.getByText(`#${id}`)).toBeVisible();
+    await expect(page.getByText(`#${id}`, { exact: true })).toBeVisible();
   });
 
   test("member membatalkan pesanan yang belum dibayar", async ({ page }) => {

@@ -252,9 +252,106 @@ Kode status yang dipakai: 200, 201, 204, 400, 401, 403, 404, 409, dan 429 (pemba
 
 ## Pengujian
 
-_(diisi nanti: cara menjalankan unit test, integration test, end-to-end test, serta ringkasan coverage terbaru)_
+Ada tiga lapis pengujian:
 
----
+| Lapis | Alat | Lokasi | Butuh database? |
+|---|---|---|---|
+| Unit test (concept, syncs, auth, middleware) | `go test` | `Backend/internal/**/*_test.go` | Sebagian (concept dan syncs memakai PostgreSQL asli) |
+| Integration test (HTTP, router + handler + syncs + PostgreSQL) | `go test` + `httptest` | `Backend/internal/api/integration_test.go` | Ya |
+| End-to-end test (browser, alur pengguna penuh) | Playwright | `my-app/e2e/` | Ya |
+
+Test yang butuh database akan **dilewati (skip) secara diam-diam** bila `TEST_DATABASE_URL` belum di-set, sehingga `go test` tetap "ok" tanpa menjalankannya. Selalu set variabel itu sebelum menghitung coverage.
+
+### 1. Unit dan integration test (Go)
+
+Siapkan database khusus test (jangan memakai database aplikasi):
+
+```bash
+# buat database kosong, mis. Vouchstore_test (lewat pgAdmin atau createdb)
+cd Backend
+goose -dir ./migrations postgres "postgres://USER:PASSWORD@localhost:5432/Vouchstore_test?sslmode=disable" up
+```
+
+Set variabel dan jalankan:
+
+```powershell
+# PowerShell (Windows)
+$env:TEST_DATABASE_URL = "postgres://USER:PASSWORD@localhost:5432/Vouchstore_test?sslmode=disable"
+go test ./... -cover -count=1
+```
+
+```bash
+# bash (Linux/macOS)
+export TEST_DATABASE_URL="postgres://USER:PASSWORD@localhost:5432/Vouchstore_test?sslmode=disable"
+go test ./... -race -cover -count=1
+```
+
+Perintah yang berguna:
+
+```bash
+go test ./internal/api/ -run Integration -v        # hanya integration test
+go test ./internal/concepts/voucher/... -v         # satu concept
+go test ./... -coverprofile=c.out && go tool cover -html=c.out   # laporan coverage berwarna
+```
+
+> Flag `-race` membutuhkan cgo dan compiler C (gcc). Di Windows tanpa gcc, jalankan tanpa `-race`.
+
+**Integration test** memakai server `httptest` dengan PostgreSQL asli dan mencakup:
+
+| Fitur | Yang diuji |
+|---|---|
+| Pesanan dan pembayaran | Alur penuh: buat produk, pesan, bayar, admin konfirmasi, admin selesaikan; pesanan dibatalkan tidak bisa dibayar; member tidak bisa mengonfirmasi pembayaran sendiri (403) |
+| Autentikasi | Register, login, `me`, login dengan password salah (401) |
+| Otorisasi | Tamu 401, member 403, admin 200 pada endpoint admin; member lain tidak bisa membuka pesanan orang (403/404) |
+| Katalog | Katalog publik, admin mengubah harga, harga tidak valid ditolak (400) |
+
+### 2. End-to-end test (Playwright)
+
+Prasyarat: PostgreSQL, backend, dan frontend berjalan. Gunakan database khusus e2e (mis. `Vouchstore_e2e`) agar data test tidak bercampur dengan data aplikasi.
+
+```bash
+# 1. migrasi dan seed database e2e
+cd Backend
+goose -dir ./migrations postgres "postgres://USER:PASSWORD@localhost:5432/Vouchstore_e2e?sslmode=disable" up
+# arahkan DATABASE_URL di Backend/.env ke Vouchstore_e2e, lalu:
+SEED_PASSWORD=ISI_PASSWORD go run ./cmd/seed      # PowerShell: $env:SEED_PASSWORD="..."
+# pastikan PAYMENT_SIMULATION=true dan FRONTEND_ORIGIN=http://localhost:3000 di .env
+go run ./cmd/api
+
+# 2. frontend (terminal lain)
+cd my-app
+npm install
+npx playwright install chromium    # sekali saja
+npm run dev
+
+# 3. jalankan e2e (terminal lain, folder my-app)
+SEED_PASSWORD=ISI_PASSWORD npx playwright test    # PowerShell: $env:SEED_PASSWORD="..."
+npx playwright show-report                        # buka laporan HTML
+```
+
+Opsi lain: `--headed` (browser terlihat), `--ui` (mode interaktif), `--trace on` (rekam semua langkah). Registrasi dan login dibatasi 10 kali per menit per IP, sehingga akun dibuat sekali di `e2e/global-setup.ts` lalu sesinya dipakai ulang. Folder `my-app/e2e/.auth/`, `playwright-report/`, dan `test-results/` tidak boleh di-commit.
+
+| Fitur | Test e2e |
+|---|---|
+| Pesanan dan pembayaran | Member top up, bayar, pesanan muncul di riwayat; membatalkan pesanan yang belum dibayar |
+| Validasi input | ID pemain tidak valid ditolak dan tidak membuat pesanan |
+| Otorisasi | Tamu yang menekan Beli diarahkan ke login; riwayat dan voucher hanya untuk member |
+| Kelola katalog (admin) | Admin menambah game dan produk, tampil di katalog, lalu dinonaktifkan; voucher dengan form kosong ditolak |
+| Misi, poin, voucher | Admin membuat misi dan voucher, member top up dan mendapat poin, menukar poin, lalu memakai voucher |
+
+Hasil terakhir: **8 dari 8 test e2e lulus**.
+
+### 3. Ringkasan coverage
+
+Statement coverage terakhir (`go test ./... -cover`):
+
+(Nanti diisi)
+
+`cmd/api`, `cmd/seed`, dan `config` tidak diukur (kode startup). Komponen React tidak diukur coverage-nya karena sudah dicakup e2e test.
+
+### 4. CI
+
+_(diisi nanti: workflow GitHub Actions yang menjalankan lint, vet, test, dan Playwright)_
 
 ## Dokumentasi
 

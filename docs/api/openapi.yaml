@@ -1,0 +1,977 @@
+openapi: 3.0.3
+info:
+  title: Vouch Store API
+  version: 1.0.0
+  description: |
+    API backend Vouch Store (Go, chi, PostgreSQL). Semua endpoint berada di bawah `/api/v1`, kecuali `/healthz`.
+
+    **Autentikasi.** Sesi memakai JWT di cookie `session` (HttpOnly, SameSite=Lax, berlaku 24 jam).
+    Klien harus mengirim cookie (`credentials: "include"`).
+
+    **Otorisasi.** Dicek di server. Tanpa login -> 401; role tidak diizinkan -> 403.
+
+    **Perlindungan CSRF.** Request yang mengubah data dengan header `Origin` selain `FRONTEND_ORIGIN` ditolak 403 (`bad_origin`).
+
+    **Rate limit.** `POST /auth/register` dan `POST /auth/login` dibatasi 10 request per menit per IP (429).
+
+    **Batas body.** Maksimal 1 MB; field JSON yang tidak dikenal ditolak (400 `invalid_json`).
+
+    **Format error.** `{"error": {"code": "...", "message": "...", "fields": {...}}}`; `fields` hanya ada pada `validation_error`.
+
+    **Status order.** `pending` -> `sending` (setelah pembayaran sukses) -> `completed` (diselesaikan admin); `cancelled` dari `pending`.
+servers:
+  - url: http://localhost:8080
+    description: Lokal
+  - url: https://vouchstore-api.fly.dev
+    description: Produksi
+tags:
+  - { name: Kesehatan }
+  - { name: Autentikasi }
+  - { name: Katalog }
+  - { name: Pesanan }
+  - { name: Pembayaran }
+  - { name: Voucher dan Poin }
+  - { name: Admin - Pesanan }
+  - { name: Admin - Game dan Produk }
+  - { name: Admin - Voucher, Misi, Penawaran }
+
+paths:
+  /healthz:
+    get:
+      tags: [Kesehatan]
+      summary: Cek server hidup
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string, example: ok } } }
+
+  # ---------------- Autentikasi ----------------
+  /api/v1/auth/register:
+    post:
+      tags: [Autentikasi]
+      summary: Daftar akun member (langsung login)
+      description: Role selalu `member`; klien tidak bisa menentukan role.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Akun dibuat dan cookie sesi di-set
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/v1/auth/login:
+    post:
+      tags: [Autentikasi]
+      summary: Masuk
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Berhasil, cookie sesi di-set
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/v1/auth/logout:
+    post:
+      tags: [Autentikasi]
+      summary: Keluar (menghapus cookie sesi)
+      security: []
+      responses:
+        "204": { description: Berhasil }
+  /api/v1/auth/me:
+    get:
+      tags: [Autentikasi]
+      summary: Data user yang sedang login
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------- Katalog ----------------
+  /api/v1/catalog:
+    get:
+      tags: [Katalog]
+      summary: Game aktif beserta produk aktifnya
+      description: Hanya game aktif yang punya minimal satu produk aktif.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/CatalogGame" } }
+  /api/v1/games:
+    get:
+      tags: [Katalog]
+      summary: Daftar game aktif
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Game" } }
+  /api/v1/games/{id}/products:
+    get:
+      tags: [Katalog]
+      summary: Produk aktif milik satu game (urut harga)
+      security: []
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Product" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------- Pesanan ----------------
+  /api/v1/orders:
+    post:
+      tags: [Pesanan]
+      summary: Buat pesanan (member)
+      description: |
+        Harga selalu diambil dari database bila `price` kosong. Jika `price` dikirim dan berbeda dari harga produk,
+        atau produk tidak aktif, order tetap tersimpan sebagai `cancelled` dan respons 409 `product_unavailable`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateOrderRequest" } } }
+      responses:
+        "201":
+          description: Order dibuat berstatus `pending`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Pesanan]
+      summary: Riwayat pesanan milik member (paginasi, filter status)
+      parameters:
+        - { $ref: "#/components/parameters/Status" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/OrderPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/orders/{id}:
+    get:
+      tags: [Pesanan]
+      summary: Detail pesanan (member pemilik atau admin)
+      description: Member hanya bisa melihat pesanannya sendiri (milik orang lain -> 404). Respons admin memuat `buyer_name` dan `buyer_email`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/Order" }
+                  - { $ref: "#/components/schemas/AdminOrder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/orders/{id}/cancel:
+    post:
+      tags: [Pesanan]
+      summary: Batalkan pesanan (member pemilik)
+      description: Hanya order `pending`. Efek lanjutan: voucher dilepas (kuota kembali) dan pembayaran `waiting` digagalkan.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Order menjadi `cancelled`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/orders/{id}/voucher:
+    post:
+      tags: [Voucher dan Poin]
+      summary: Pasang voucher ke pesanan (member pemilik)
+      description: |
+        Atomik: pemakaian voucher (kuota -1, redemption) dan pengurangan harga order terjadi bersamaan atau tidak sama sekali.
+        Satu voucher per order; tidak boleh ada pembayaran `waiting`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RedeemVoucherRequest" } } }
+      responses:
+        "200":
+          description: Order dengan harga setelah diskon
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------- Pembayaran ----------------
+  /api/v1/orders/{id}/payments:
+    post:
+      tags: [Pembayaran]
+      summary: Mulai pembayaran untuk order (member pemilik)
+      description: |
+        `amount` opsional; bila kosong dipakai harga order. Jika order tidak lagi `pending` (409 `order_closed`)
+        atau jumlah tidak sama dengan harga order (409 `amount_mismatch`), pembayaran tersimpan sebagai `failed`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/InitiatePaymentRequest" } } }
+      responses:
+        "201":
+          description: Pembayaran berstatus `waiting`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      tags: [Pembayaran]
+      summary: Daftar pembayaran sebuah order (member pemilik atau admin)
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Payment" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/payments/{id}/confirm:
+    post:
+      tags: [Pembayaran]
+      summary: Konfirmasi pembayaran (pengganti callback payment gateway)
+      description: |
+        Admin selalu boleh. Member (pemilik order) hanya boleh bila server berjalan dengan `PAYMENT_SIMULATION=true`;
+        selain itu 403. Efek: pembayaran `success` dan order menjadi `sending`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Pembayaran sukses
+          content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------- Voucher, misi, poin (member) ----------------
+  /api/v1/vouchers/mine:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Voucher milik member yang masih bisa dipakai
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Voucher" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/quests:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Misi aktif dan belum kedaluwarsa
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Quest" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/quests/progress:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Progres misi milik member
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Progress" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/points:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Saldo poin member
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { points: { type: integer, example: 120 } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/offers:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Penawaran tukar poin (aktif dan stok > 0)
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Offer" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/offers/{id}/exchange:
+    post:
+      tags: [Voucher dan Poin]
+      summary: Tukar poin dengan voucher
+      description: |
+        Atomik: stok penawaran -1, poin dipotong, voucher baru diterbitkan (milik user, kuota 1, berlaku 30 hari).
+        Saldo kurang membatalkan seluruh proses.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "201":
+          description: Penukaran berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exchange: { $ref: "#/components/schemas/Exchange" }
+                  voucher: { $ref: "#/components/schemas/Voucher" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/exchanges:
+    get:
+      tags: [Voucher dan Poin]
+      summary: Riwayat penukaran poin milik member
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Exchange" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ---------------- Admin: pesanan ----------------
+  /api/v1/admin/orders:
+    get:
+      tags: [Admin - Pesanan]
+      summary: Semua pesanan (paginasi, filter status)
+      parameters:
+        - { $ref: "#/components/parameters/Status" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminOrderPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/orders/{id}/complete:
+    post:
+      tags: [Admin - Pesanan]
+      summary: Selesaikan pesanan (item terkirim)
+      description: Hanya order `sending`. Efek lanjutan: progres misi pembeli naik 1; misi yang tercapai memberi poin.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Order menjadi `completed`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------- Admin: game dan produk ----------------
+  /api/v1/admin/games:
+    get:
+      tags: [Admin - Game dan Produk]
+      summary: Semua game termasuk nonaktif
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Game" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Tambah game
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AddGameRequest" } } }
+      responses:
+        "201":
+          description: Game dibuat (aktif)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Game" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/games/{id}/activate:
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Aktifkan game
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Game" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/games/{id}/deactivate:
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Nonaktifkan game
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Game" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/games/{id}/products:
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Tambah produk ke game
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AddProductRequest" } } }
+      responses:
+        "201":
+          description: Produk dibuat (aktif)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/products:
+    get:
+      tags: [Admin - Game dan Produk]
+      summary: Semua produk termasuk nonaktif
+      parameters:
+        - { name: game_id, in: query, required: false, schema: { type: integer, minimum: 1 }, description: Saring satu game }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Product" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/products/{id}:
+    patch:
+      tags: [Admin - Game dan Produk]
+      summary: Ubah harga produk
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price]
+              properties: { price: { type: integer, format: int64, minimum: 1, example: 20000 } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Admin - Game dan Produk]
+      summary: Edit lengkap produk (label, kategori, harga, harga coret)
+      description: Status aktif tidak diubah di sini; pakai activate/deactivate. `old_price` kosong atau 0 berarti tanpa harga coret, dan harus lebih besar dari `price` bila diisi.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/UpdateProductRequest" } } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/admin/products/{id}/activate:
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Aktifkan produk
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/products/{id}/deactivate:
+    post:
+      tags: [Admin - Game dan Produk]
+      summary: Nonaktifkan produk
+      description: Efek lanjutan: semua order `pending` untuk produk ini dibatalkan (voucher dilepas, pembayaran waiting digagalkan).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Product" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------- Admin: voucher, misi, penawaran ----------------
+  /api/v1/admin/vouchers:
+    get:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Daftar voucher yang terbit (paginasi)
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/VoucherPage" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Buat voucher
+      description: "Pilih satu jenis: nominal (`discount`) atau persen (`percent` + `max_discount`)."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateVoucherRequest" } } }
+      responses:
+        "201":
+          description: Voucher dibuat
+          content: { application/json: { schema: { $ref: "#/components/schemas/Voucher" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/quests:
+    get:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Semua misi termasuk nonaktif dan kedaluwarsa
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Quest" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Buat misi
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateQuestRequest" } } }
+      responses:
+        "201":
+          description: Misi dibuat (aktif)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Quest" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/quests/{id}/deactivate:
+    post:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Nonaktifkan misi
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Quest" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/quests/{id}:
+    delete:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Hapus misi beserta progres semua member
+      description: Hanya misi yang sudah nonaktif atau kedaluwarsa; misi aktif -> 409 `quest_not_deletable`.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Terhapus }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/offers:
+    get:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Semua penawaran tukar poin termasuk nonaktif
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Offer" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Buat penawaran tukar poin
+      description: "Pilih satu jenis: nominal (`value`) atau persen (`percent` + `max_discount`)."
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateOfferRequest" } } }
+      responses:
+        "201":
+          description: Penawaran dibuat (aktif)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Offer" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/offers/{id}/deactivate:
+    post:
+      tags: [Admin - Voucher, Misi, Penawaran]
+      summary: Nonaktifkan penawaran
+      description: Voucher yang sudah ditukar member tetap berlaku.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Offer" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+security:
+  - cookieAuth: []
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+      description: JWT sesi (HttpOnly). Didapat dari `/auth/login` atau `/auth/register`.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    Status:
+      name: status
+      in: query
+      required: false
+      schema: { $ref: "#/components/schemas/OrderStatus" }
+    Page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+
+  responses:
+    BadRequest:
+      description: "Parameter tidak valid (`invalid_id`, `invalid_status`, `invalid_json`)"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    ValidationError:
+      description: Body tidak lolos validasi (`validation_error` dengan `fields`) atau aturan domain (`invalid_voucher`, `invalid_quest`, `invalid_offer`, `invalid_price`, `invalid_details`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: validation_error
+              message: data tidak valid
+              fields: { email: format email tidak valid }
+    Unauthorized:
+      description: Belum login (`unauthenticated`) atau kredensial salah (`invalid_credentials`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Role tidak diizinkan (`forbidden`) atau origin ditolak (`bad_origin`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Data tidak ditemukan atau milik user lain
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: |
+        Konflik aturan bisnis. Kode yang mungkin: `email_taken`, `name_taken`, `voucher_code_taken`,
+        `product_unavailable`, `order_not_pending`, `order_not_sending`, `order_closed`, `amount_mismatch`,
+        `payment_not_waiting`, `payment_in_progress`, `discount_too_large`, `voucher_already_applied`,
+        `voucher_inactive`, `voucher_expired`, `voucher_exhausted`, `voucher_already_redeemed`, `voucher_min_amount`,
+        `quest_inactive`, `quest_not_deletable`, `insufficient_points`, `offer_inactive`, `offer_out_of_stock`, `invalid_state`
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooManyRequests:
+      description: Terlalu banyak percobaan (rate limit)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: not_found }
+            message: { type: string, example: data tidak ditemukan }
+            fields:
+              type: object
+              additionalProperties: { type: string }
+
+    # ----- auth -----
+    RegisterRequest:
+      type: object
+      required: [name, email, password, birth_date, whatsapp]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 50, example: Raka }
+        email: { type: string, format: email, maxLength: 100, example: raka@gmail.com }
+        password: { type: string, minLength: 8, maxLength: 72, format: password }
+        birth_date: { type: string, format: date, example: "2004-05-17", description: Tidak boleh di masa depan }
+        whatsapp: { type: string, pattern: '^(\+62|62|0)8[0-9]{8,12}$', example: "081234567890" }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    User:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        email: { type: string, format: email }
+        birth_date: { type: string, format: date }
+        whatsapp: { type: string }
+        role: { type: string, enum: [member, admin] }
+
+    # ----- katalog -----
+    Game:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        active: { type: boolean }
+        publisher: { type: string }
+        platform: { type: string, enum: [Mobile, PC, Mobile / PC] }
+        image_url: { type: string, description: Path (/gambar.jpg) atau URL https; kosong = tanpa gambar }
+        id_label: { type: string, example: ID Pemain }
+        zone_label: { type: string, description: Kosong = game tidak butuh ID Zona }
+        popular: { type: boolean }
+    Product:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        game_id: { type: integer, format: int64 }
+        label: { type: string, example: 100 Diamonds }
+        price: { type: integer, format: int64, example: 15000 }
+        active: { type: boolean }
+        category: { type: string, example: Diamonds }
+        old_price: { type: integer, format: int64, description: 0 = tanpa harga coret }
+    CatalogGame:
+      allOf:
+        - { $ref: "#/components/schemas/Game" }
+        - type: object
+          properties:
+            products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+    AddGameRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        publisher: { type: string, maxLength: 100 }
+        platform: { type: string, enum: [Mobile, PC, Mobile / PC], default: Mobile }
+        image_url: { type: string, maxLength: 255 }
+        id_label: { type: string, maxLength: 30, default: ID Pemain }
+        zone_label: { type: string, maxLength: 30 }
+        popular: { type: boolean }
+    AddProductRequest:
+      type: object
+      required: [label, price]
+      properties:
+        label: { type: string, maxLength: 100 }
+        price: { type: integer, format: int64, minimum: 1 }
+        category: { type: string, maxLength: 50, default: Top Up }
+        old_price: { type: integer, format: int64, minimum: 1, description: Harus lebih besar dari price }
+    UpdateProductRequest:
+      type: object
+      required: [label, category, price]
+      properties:
+        label: { type: string, maxLength: 100 }
+        category: { type: string, maxLength: 50 }
+        price: { type: integer, format: int64, minimum: 1 }
+        old_price: { type: integer, format: int64, minimum: 1 }
+
+    # ----- order dan payment -----
+    OrderStatus:
+      type: string
+      enum: [pending, sending, completed, cancelled]
+    CreateOrderRequest:
+      type: object
+      required: [product_id, in_game_id]
+      properties:
+        product_id: { type: integer, format: int64, minimum: 1 }
+        price: { type: integer, format: int64, minimum: 1, description: Opsional; bila ada harus sama dengan harga produk }
+        in_game_id: { type: string, minLength: 4, maxLength: 50, pattern: '^[A-Za-z0-9_#.\-]{4,50}$' }
+        zone_id: { type: string, minLength: 3, maxLength: 5, pattern: '^[0-9]+$' }
+    Order:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        buyer_id: { type: integer, format: int64 }
+        product_id: { type: integer, format: int64 }
+        game_id: { type: integer, format: int64, description: Hanya pada detail dan daftar }
+        game_name: { type: string, description: Hanya pada detail dan daftar }
+        product_label: { type: string, description: Hanya pada detail dan daftar }
+        in_game_id: { type: string }
+        zone_id: { type: string }
+        price: { type: integer, format: int64, description: Harga setelah diskon voucher }
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        created_at: { type: string, format: date-time }
+    AdminOrder:
+      allOf:
+        - { $ref: "#/components/schemas/Order" }
+        - type: object
+          properties:
+            buyer_name: { type: string }
+            buyer_email: { type: string, format: email }
+    OrderPage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Order" } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer, format: int64 }
+    AdminOrderPage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer, format: int64 }
+    InitiatePaymentRequest:
+      type: object
+      required: [method]
+      properties:
+        method: { type: string, maxLength: 30, example: QRIS }
+        amount: { type: integer, format: int64, minimum: 1, description: Opsional; bila kosong dipakai harga order }
+    Payment:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        order_id: { type: integer, format: int64 }
+        method: { type: string }
+        amount: { type: integer, format: int64 }
+        status: { type: string, enum: [waiting, success, failed] }
+        paid_at: { type: string, format: date-time, nullable: true }
+
+    # ----- voucher, misi, poin -----
+    RedeemVoucherRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, minLength: 3, maxLength: 30, example: TP-ABCD234567 }
+    Voucher:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        discount: { type: integer, format: int64, description: Potongan nominal; 0 bila voucher persen }
+        percent: { type: integer, minimum: 0, maximum: 100, description: 0 bila voucher nominal }
+        max_discount: { type: integer, format: int64, description: Batas potongan voucher persen }
+        min_amount: { type: integer, format: int64, description: Minimal nilai pembelian }
+        quota: { type: integer }
+        expires_at: { type: string, format: date-time }
+        owner_id: { type: integer, format: int64, nullable: true, description: null = voucher umum }
+        active: { type: boolean }
+    VoucherPage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Voucher" } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer, format: int64 }
+    CreateVoucherRequest:
+      type: object
+      required: [code, quota, expires_at]
+      properties:
+        code: { type: string, minLength: 3, maxLength: 30 }
+        discount: { type: integer, format: int64, minimum: 1 }
+        percent: { type: integer, minimum: 1, maximum: 100 }
+        max_discount: { type: integer, format: int64, minimum: 1 }
+        min_amount: { type: integer, format: int64, minimum: 0 }
+        quota: { type: integer, minimum: 1 }
+        expires_at: { type: string, format: date-time, description: Harus di masa depan }
+        owner_id: { type: integer, format: int64, minimum: 1 }
+    Quest:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        label: { type: string }
+        points: { type: integer }
+        target: { type: integer }
+        expires_at: { type: string, format: date-time }
+        active: { type: boolean }
+    CreateQuestRequest:
+      type: object
+      required: [label, points, target, expires_at]
+      properties:
+        label: { type: string, maxLength: 100 }
+        points: { type: integer, minimum: 1 }
+        target: { type: integer, minimum: 1 }
+        expires_at: { type: string, format: date-time }
+    Progress:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        user_id: { type: integer, format: int64 }
+        quest_id: { type: integer, format: int64 }
+        current: { type: integer }
+        completed: { type: boolean }
+    Offer:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        label: { type: string }
+        value: { type: integer, format: int64, description: Potongan nominal; 0 bila persen }
+        percent: { type: integer }
+        max_discount: { type: integer, format: int64 }
+        min_amount: { type: integer, format: int64 }
+        cost: { type: integer, description: Poin yang dibutuhkan }
+        stock: { type: integer }
+        active: { type: boolean }
+    CreateOfferRequest:
+      type: object
+      required: [label, cost, stock]
+      properties:
+        label: { type: string, maxLength: 100 }
+        value: { type: integer, format: int64, minimum: 1 }
+        percent: { type: integer, minimum: 1, maximum: 100 }
+        max_discount: { type: integer, format: int64, minimum: 1 }
+        min_amount: { type: integer, format: int64, minimum: 0 }
+        cost: { type: integer, minimum: 1 }
+        stock: { type: integer, minimum: 1 }
+    Exchange:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        offer_id: { type: integer, format: int64 }
+        cost: { type: integer }
+        exchanged_at: { type: string, format: date-time }

@@ -11,7 +11,7 @@ export const unique = () => `e2e-${Date.now()}-${Math.floor(Math.random() * 1e4)
 
 export async function registerViaUI(page: Page, email: string) {
   await page.goto("/register");
-  await page.getByPlaceholder("Raka").fill("Penguji E2E");
+  await page.getByPlaceholder("Raka", { exact: true }).fill("Penguji E2E");
   await page.getByPlaceholder("raka@gmail.com").fill(email);
   await page.getByLabel("Tanggal Lahir").fill("2004-05-05");
   await page.getByPlaceholder("081234567890").fill("081234567890");
