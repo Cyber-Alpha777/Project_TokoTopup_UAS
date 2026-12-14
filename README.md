@@ -71,34 +71,46 @@ Toko top-up game online. Pembeli memilih game dan nominal, membayar, lalu admin 
 
 ```
 Project_TokoTopup_UAS/
-├── Backend/                     # API Go
+├── README.md
+├── Backend/                         # API Go
 │   ├── cmd/
-│   │   ├── api/main.go          # entry point server API
-│   │   └── seed/main.go         # mengisi akun dan katalog awal
+│   │   ├── api/main.go              # entry point server API
+│   │   └── seed/main.go             # mengisi akun dan katalog awal
 │   ├── internal/
-│   │   ├── api/                 # handler HTTP, router, middleware, validasi
-│   │   ├── auth/                # registrasi, login, token (JWT), role
-│   │   ├── concepts/            # logika bisnis, satu folder per concept
-│   │   │   ├── admincatalog/    # game dan produk
-│   │   │   ├── order/           # pesanan
-│   │   │   ├── payment/         # pembayaran
-│   │   │   ├── voucher/         # voucher diskon
-│   │   │   ├── quest/           # misi dan progres
-│   │   │   ├── questreward/     # saldo poin
-│   │   │   └── pointexchange/   # tukar poin dengan voucher
-│   │   ├── syncs/               # sinkronisasi antar concept (alur lintas concept)
-│   │   └── config/              # pembacaan environment
-│   ├── migrations/              # migrasi database (goose), 00001 s.d. 00012
+│   │   ├── api/                     # handler HTTP (tipis), router, middleware, validasi, pemetaan error
+│   │   ├── auth/                    # registrasi, login, token JWT, role
+│   │   ├── concepts/                # logika bisnis, satu package per concept (saling tidak mengimpor)
+│   │   │   ├── admincatalog/        # game dan produk
+│   │   │   ├── order/               # pesanan
+│   │   │   ├── payment/             # pembayaran
+│   │   │   ├── voucher/             # voucher diskon dan pemakaiannya
+│   │   │   ├── quest/               # misi dan progres
+│   │   │   ├── questreward/         # saldo poin
+│   │   │   └── pointexchange/       # tukar poin dengan voucher
+│   │   ├── syncs/                   # sinkronisasi antar concept (alur lintas concept, transaksi)
+│   │   └── config/                  # pembacaan environment
+│   ├── migrations/                  # migrasi goose, 00001 s.d. 00012
+│   ├── Dockerfile                   # build multi-stage untuk Fly.io
+│   ├── fly.toml                     # konfigurasi deployment Fly.io
 │   ├── sqlc.yaml
 │   └── .env.example
-├── my-app/                      # Frontend Next.js
+├── my-app/                          # Frontend Next.js
 │   ├── app/
-│   │   ├── (site)/              # halaman publik dan member
-│   │   └── admin/               # halaman admin
-│   ├── components/              # komponen UI (termasuk components/admin)
-│   ├── lib/                     # klien API, sesi, helper
-│   └── public/                  # aset statis
-└── docs/                        # dokumen desain dan laporan (lihat bagian Dokumentasi)
+│   │   ├── (site)/                  # halaman publik dan member: beranda, katalog, promo, game/[id],
+│   │   │                            #   status/[code], riwayat, voucher, pengaturan, login, register
+│   │   └── admin/                   # halaman admin: dashboard, produk, pesanan, voucher, game, misi
+│   ├── components/                  # komponen UI (termasuk components/admin)
+│   ├── lib/                         # api.ts (klien API), session.ts, catalog.ts, useFetch.ts, helper
+│   ├── public/                      # aset statis
+│   └── next.config.ts               # rewrite /api/v1/* ke backend
+└── docs/                            # dokumen desain dan laporan
+    ├── Laporan_Desain/              # Part A dan Part B (final) + tabel perubahan desain
+    ├── api/
+    │   └── openapi.yaml             # spesifikasi OpenAPI semua endpoint
+    ├── style-guide.md               # warna, tipografi, spasi, komponen
+    ├── technical-report.md          # arsitektur, skema DB, keamanan, pengujian, deployment, keterbatasan
+    ├── usability-d1.md              # Laporan Usability test dan vsd revisit
+
 ```
 
 ---
@@ -252,8 +264,23 @@ Kode status yang dipakai: 200, 201, 204, 400, 401, 403, 404, 409, dan 429 (pemba
 
 ## Pengujian
 
-_(diisi nanti: cara menjalankan unit test, integration test, end-to-end test, serta ringkasan coverage terbaru)_
+| Dokumen | Isi |
+|---|---|
+| [Endpoint Test](docs/Endpoint_Test) |
+| [Integration Test](docs/Integration_Test) |
+| [E2E Test](docs/E2E_Test) |
+---
 
+## Deployment
+ 
+| Komponen | Layanan |
+|---|---|
+| Frontend | Vercel |
+| API | Fly.io (`vouchstore-api`, region `sin`), dibangun dari `Backend/Dockerfile`; migrasi berjalan otomatis lewat `release_command` |
+| Database | NeonDB |
+ 
+Deploy ulang API: `cd Backend && fly deploy`. Detail konfigurasi ada di [Laporan Teknis](docs/Laporan_Teknis/technical-report.md).
+ 
 ---
 
 ## Dokumentasi
@@ -263,14 +290,10 @@ Semua dokumen desain dan laporan berada di folder [`docs/`](docs/).
 | Dokumen | Isi | Status |
 |---|---|---|
 | [Laporan Desain](docs/Laporan_Desain/) | Part A (masalah dan VSD) dan Part B (desain fungsional) versi final, plus tabel perubahan desain | Selesai |
-| [Usability Test D1](docs/usability-d1.md) | Laporan uji prototipe | Menyusul |
-| [Usability Test D2](docs/usability-d2.md) | Laporan uji aplikasi yang berjalan | Menyusul |
-| [VSD Revisit D3](docs/vsd-revisit-d3.md) | Tinjauan ulang nilai setelah pengujian | Menyusul |
-| [Style Guide](docs/style-guide.md) | Warna, tipografi, spasi, dan komponen UI | Menyusul |
-| [Laporan Teknis](docs/technical-report.md) | Arsitektur, skema database, ringkasan pengujian, deployment, keterbatasan | Menyusul |
-| [Dokumentasi API](docs/api/openapi.yaml) | Spesifikasi OpenAPI semua endpoint | Menyusul |
-| [Weekly Log](docs/weekly.md) | Catatan mingguan: Done, Decisions, Blockers, Next | Menyusul |
-| [AI Use Log](docs/ai-log.md) | Catatan pemakaian AI | Menyusul |
-| [AI Use Report](docs/ai-use-report.md) | Laporan pemakaian AI tim | Menyusul |
+| [Usability Test](docs/Working_App_Test.md) | Laporan uji aplikasi yang berjalan dan tinjauan ulang setelah pengujian | Selesai |
+| [Style Guide](docs/style-guide.md) | Warna, tipografi, spasi, dan komponen UI | Selesai |
+| [Laporan Teknis](docs/technical-report.md) | Arsitektur, skema database, ringkasan pengujian, deployment, keterbatasan | Selesai |
+| [Dokumentasi API](docs/api/openapi.yaml) | Spesifikasi OpenAPI semua endpoint | Selesai |
+
 
 > Ubah kolom **Status** menjadi "Selesai" dan pastikan file-nya ada di `docs/` saat dokumen sudah dibuat.
