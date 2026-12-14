@@ -16,7 +16,8 @@ Toko top-up game online. Pembeli memilih game dan nominal, membayar, lalu admin 
 8. [Akun Demo](#akun-demo)
 9. [Ringkasan API](#ringkasan-api)
 10. [Pengujian](#pengujian)
-11. [Dokumentasi](#dokumentasi)
+11. [Deployment](#deployment)
+12. [Dokumentasi](#dokumentasi)
 
 ---
 
@@ -52,6 +53,7 @@ Toko top-up game online. Pembeli memilih game dan nominal, membayar, lalu admin 
 |---|---|
 | Frontend | https://project-toko-topup-uas.vercel.app |
 | API | https://vouchstore-api.fly.dev |
+| Health check | https://vouchstore-api.fly.dev/healthz |
 
 ---
 
